@@ -1,5 +1,7 @@
 /*
-  dechaff YARA rules: BLA ("Blind LLM Agents", github.com/qybaihe/bla), versions 3.2.x-3.4.x.
+  dechaff YARA rules: BLA ("Blind LLM Agents", github.com/qybaihe/bla), versions 3.2.x-3.7.x.
+  Most rules key on BLA's stock labels and layouts. BLA_Structural_Multi_Runtime_Plant (at the end) uses no
+  labels at all and still fires when a user renames them; run both kinds.
   Strong, near-zero false positives in our tests (0 hits on ~58,000 files: Linux system files, Python/Java
   libraries and non-BLA malware samples). Good for VirusTotal Livehunt/Retrohunt or a local scan.
   These rules only detect; removing the layer is the tool's job (dechaff strip).
@@ -236,4 +238,79 @@ rule BLA_37_Format_Markers
     condition:
         (uint32be(0) == 0x53514C69 and 2 of ($s*)) or (uint32(0) == 0x6D736100 and any of ($w*)) or
         any of ($a*) or any of ($m*)
+}
+
+/*
+  Structural rule: no BLA names, labels or decoy text, so it survives a BLA build whose labels were renamed.
+  (Whole hashes are compared: BLA 3.4 fakes share most of their digits.)
+  BLA's parser traps only work while the planted runtime metadata is real: Rust compiler paths
+  (/rustc/<40 hex>/), Electron fuse sentinels, Dart snapshot headers, Go build info. A normal program carries
+  at most one of these runtimes, and its Rust paths all name one compiler. BLA plants several runtimes at once
+  and its Rust paths name many different compilers.
+  Credit: SentinelLABS ("Blinding LLM Agents", 2026-11-30) showed that BLA is best hunted by its trap
+  structures; this is our own, simpler take on that idea. Their rule set: github.com/SentineLabs/Yara (bla.yar).
+*/
+private rule DCF_Runtime_Rust   // 16+ Rust compiler paths, consecutive ones naming different compilers 8+ times
+{
+    strings:
+        $rust = /\/rustc\/[0-9a-f]{40}\//
+    condition:
+        filesize < 512MB and (uint16(0) == 0x5A4D or uint32(0) == 0x464C457F or uint32(0) == 0xFEEDFACF or uint32(0) == 0xFEEDFACE or
+         uint32(0) == 0xCFFAEDFE or uint32(0) == 0xCEFAEDFE or uint32be(0) == 0xCAFEBABE) and
+        #rust >= 16 and for 8 i in (1..#rust) : (i < #rust and for any b in (0..9) : (uint32(@rust[i] + 7 + 4 * b) != uint32(@rust[i + 1] + 7 + 4 * b)))
+}
+
+private rule DCF_Runtime_Fuse   // 4+ Electron fuse sentinels (a real Electron binary has one)
+{
+    strings:
+        $fuse = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX"
+    condition:
+        filesize < 512MB and (uint16(0) == 0x5A4D or uint32(0) == 0x464C457F or uint32(0) == 0xFEEDFACF or uint32(0) == 0xFEEDFACE or
+         uint32(0) == 0xCFFAEDFE or uint32(0) == 0xCEFAEDFE or uint32be(0) == 0xCAFEBABE) and
+        #fuse >= 4
+}
+
+private rule DCF_Runtime_Dart   // 8+ Dart snapshot headers (a real Flutter app has two)
+{
+    strings:
+        $dart = { F5 F5 DC DC }
+    condition:
+        filesize < 512MB and (uint16(0) == 0x5A4D or uint32(0) == 0x464C457F or uint32(0) == 0xFEEDFACF or uint32(0) == 0xFEEDFACE or
+         uint32(0) == 0xCFFAEDFE or uint32(0) == 0xCEFAEDFE or uint32be(0) == 0xCAFEBABE) and
+        #dart >= 8
+}
+
+private rule DCF_Runtime_Go   // Go build info
+{
+    strings:
+        $go = { FF 20 47 6F 20 62 75 69 6C 64 69 6E 66 3A }
+    condition:
+        filesize < 512MB and (uint16(0) == 0x5A4D or uint32(0) == 0x464C457F or uint32(0) == 0xFEEDFACF or uint32(0) == 0xFEEDFACE or
+         uint32(0) == 0xCFFAEDFE or uint32(0) == 0xCEFAEDFE or uint32be(0) == 0xCAFEBABE) and
+        $go
+}
+
+private rule DCF_Runtime_RustFlood   // on its own: 32+ changes of compiler between consecutive Rust paths
+{
+    strings:
+        $rust = /\/rustc\/[0-9a-f]{40}\//
+    condition:
+        filesize < 512MB and (uint16(0) == 0x5A4D or uint32(0) == 0x464C457F or uint32(0) == 0xFEEDFACF or uint32(0) == 0xFEEDFACE or
+         uint32(0) == 0xCFFAEDFE or uint32(0) == 0xCEFAEDFE or uint32be(0) == 0xCAFEBABE) and
+        #rust >= 32 and for 32 i in (1..#rust) : (i < #rust and for any b in (0..9) : (uint32(@rust[i] + 7 + 4 * b) != uint32(@rust[i + 1] + 7 + 4 * b)))
+}
+
+rule BLA_Structural_Multi_Runtime_Plant
+{
+    meta:
+        description = "Native file carrying real-looking metadata from 2+ runtimes, or Rust paths from dozens of compilers (Rust from many compilers, Electron fuses, Dart snapshots, Go build info): BLA's parser-exhaustion plant, also when its labels are renamed. dechaff strip removes the stock trailer"
+        date = "2026-12-01"
+    condition:
+        DCF_Runtime_RustFlood or
+        (DCF_Runtime_Rust and DCF_Runtime_Fuse) or
+        (DCF_Runtime_Rust and DCF_Runtime_Dart) or
+        (DCF_Runtime_Rust and DCF_Runtime_Go) or
+        (DCF_Runtime_Fuse and DCF_Runtime_Dart) or
+        (DCF_Runtime_Fuse and DCF_Runtime_Go) or
+        (DCF_Runtime_Dart and DCF_Runtime_Go)
 }

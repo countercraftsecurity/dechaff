@@ -23,3 +23,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y yara
       - run: for r in rules/*.yar; do yara -w "$r" /dev/null; done
+      - name: structural rule on synthetic files
+        run: |
+          python3 -m tests.yara_fixtures /tmp/yf
+          yara -w rules/bla.yar /tmp/yf/relabelled.elf | grep -q BLA_Structural_Multi_Runtime_Plant
+          test -z "$(yara -w rules/bla.yar /tmp/yf/one_toolchain.elf)"
