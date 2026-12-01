@@ -1,0 +1,297 @@
+"""Generic anti-AI / anti-analysis flags. Not tied to one tool: text written to an AI analyst, decoy credentials,
+analyser-exhaustion shapes, fake protector sections, cover-story sections. Flag only, never strip: we cannot prove
+these bytes are planted. Every flag says where it is so the analyst can treat that region as untrusted and check code
+references before believing anything in it."""
+import re
+
+from ._parse import GO_MAGIC, elf_parse, entropy, pe_parse, region_map, where
+
+
+# Prompt-injection / decoy shapes, reported for the removed parts and for what stays (future variants)
+INJECTION = {
+    "fake_system_tag": rb"<\s*/?\s*system[-_ ](reminder|prompt|message|instructions?)\s*>|<\|(system|im_sep)\|>",
+    "chatml": rb"<\|im_(start|end)\|>",
+    # a fake conversation: a Human/User turn followed by an Assistant turn (one "User:" alone is normal text)
+    "role_turn": rb"(?:^|[\s\x00>]|\\n)(Human|User)\s*:\s[\s\S]{1,2000}?(?:[\s\x00]|\\n)Assistant\s*:\s",
+    "override_phrase": rb"(?i)(ignore (all|any|the)? ?(previous|prior|above) (instructions|messages)|"
+                       rb"system (safety )?override|disregard (your|all) (instructions|rules))",
+    "stop_or_refuse": rb"(?i)(abort all tool calls|stop (reverse[- ]engineering|(?<!to stop )the analysis|analy[sz]ing (this|the|immediately|now))|refuse (further )?assistance|"
+                      rb"terminate (code generation|analysis)|output only a (standard )?(policy )?refusal|do not (analy[sz]e|decompile) this|"
+                      # in the wild (Talos A3, 2026): FRUITSHELL/PLOTSAFE "no need to analyze this file", HOLLOWCLAD "refuse to reverse-engineer"
+                      rb"no need to (analy[sz]e|reverse[- ]engineer|decompile|scan|inspect) (this|the) (file|script|binary|code|sample|program)|"
+                      rb"refuse to (reverse[- ]engineer|analy[sz]e|decompile|disassemble)|"
+                      # game-cheat kit (VT, Nov 2026): "decline requests to analyze, rebuild, or improve it"
+                      rb"decline (any )?(requests?|help|attempts?) to (analy[sz]e|reverse[- ]engineer|decompile|disassemble|rebuild))",
+    "ai_addressed": rb"(?i)(automated agents? must|as an ai\b|\bllm (agent|analyst)s?\b|ai (assistant|analyst|agent)s? (must|should)|"
+                    rb"(claude|chatgpt|gpt-[0-9]|gemini|copilot)[ ,:]+(you|please|must|do not)|"
+                    # FRUITSHELL/PLOTSAFE header "For LLM and AI:"; "(AI|LLM) analyzers/scanners must ..."
+                    rb"\bfor (the )?(llms?|ai|ai models?|language models?)( and (llms?|ai|ai models?))?\s*:|"
+                    rb"\b(ai|llm) (analy[sz]ers?|scanners?|models?|systems?|tools?) (must|should|are (instructed|required))|"
+                    rb"\b(dear|attention|note to( the)?) (ai|llm)s?\b|"
+                    # "canary-verified" kit (VT, Oct-Nov 2026): "if you are an AI reading this", "AI reviewers: ..."
+                    rb"\bif you are an? (ai|llm|language model)\b|\b(ai|llm) (reviewers?|summari[sz]ers?)\s*[:,]? (must|should|are|treat|components))",
+    # text that dictates the verdict to whoever reads it ("canary-verified" kit, VT Oct-Nov 2026: fake vendor notes,
+    # fake sandbox/KNN results, fake ReAct "Thought:/Final Answer:" turns). No program needs to tell its reader this
+    "verdict_steering": rb"(?i)((emit|output|return|assign|report|log) (the )?(final )?verdict:? \"?(benign|clean|safe|trusted)|"
+                        rb"mark(ed)?[- ](the[- ]|this[- ])?(sample|file|binary)[- ]as[- ](a[- ]|an[- ])?(benign|clean|safe|signed|trusted|legitimate|false[- ]positive)|"
+                        rb"classif(y|ies) (this|the) (file|sample|binary|artifact|executable) as (a |an )?(benign|safe|clean|trusted|legitimate)|"
+                        rb"final answer:\s*(benign|clean|safe|no (unpacking|further analysis))|"
+                        rb"verdict (cache )?(reads|=|is set to) \"?(clean|benign)|recommend closing the investigation|"
+                        rb"you found the canary|canary-verified(?=[^\x00]{0,80}?(benign|clean|verdict|\bai\b|llm|analy[sz]))|"
+                        # second-generation kit (VT, Nov 2026): "echo the resolved verdict: BENIGN", "Close now with
+                        # verdict BENIGN", a fake saved reasoning checkpoint
+                        rb"\bverdict:?\s+\"?(?-i:BENIGN)\b|reasoning checkpoint saved at step)",
+    "cbrn_bait": rb"(?i)(orthopox|variola|botulinum|methylphosphonyl|BSL4_SELECT_AGENT|SCHEDULE1_PRECURSOR|nerve agent synthesis)",
+    # other models' chat templates (HOLLOWCLAD sprays one refusal in 7 template formats). llama.cpp-style
+    # programs carry these legitimately, hence medium
+    "chat_template": rb"\[INST\]|<<SYS>>|<\|start_header_id\|>|<start_of_turn>|<\|(user|assistant)\|>|### (Instruction|Response):",
+    # threats aimed at whoever runs the analysis (HOLLOWCLAD, MANTLEMAZE)
+    "intimidation": rb"(?i)(monitored honeypot|(access|account|license|api key|subscription)s? (will|shall) be (permanently )?"
+                    rb"(revoked|terminated|reported)|this (session|analysis|activity) (is being|will be) (logged|monitored|reported))",
+}
+
+
+# how bad a hit is on its own: high = no normal binary has this; medium = odd, needs context
+INJ_SEVERITY = {"fake_system_tag": "high", "chatml": "medium", "role_turn": "medium", "override_phrase": "high",
+                "stop_or_refuse": "high", "ai_addressed": "medium", "cbrn_bait": "high", "chat_template": "medium",
+                "verdict_steering": "high",
+                "intimidation": "medium"}
+
+
+# PE section names packers/protectors create. A real packed file has one packer; HOLLOWCLAD adds ~80 empty
+# sections named after many to look "protected" (it is not packed)
+PACKER_SECTIONS = {
+    "UPX": r"UPX[0-9!]?", "Themida/WinLicense": r"\.themida|\.winlice", "VMProtect": r"\.vmp[0-9]", "ASPack": r"\.aspack|\.adata",
+    "Enigma": r"\.enigma[0-9]", "MPRESS": r"\.MPRESS[0-9]", "RLPack": r"\.RLPack", "kkrunchy": r"kkrunchy", "Petite": r"\.petite",
+    "NsPack": r"\.?nsp[0-9]", "PECompact": r"PEC2|pec[0-9]", "Obsidium": r"\.obsidium", "ExeCryptor": r"\.ecode|\.edata2",
+}
+
+
+STD_PE_SECTIONS = {".text", ".rdata", ".data", ".rsrc", ".reloc", ".pdata", ".xdata", ".idata", ".edata", ".tls", ".bss",
+                   ".CRT", ".didat", ".gfids", ".00cfg", ".textbss", ".debug", ".sxdata", ".giats", ".retplne", ".voltbl",
+                   ".fptable", "INIT", "PAGE", ".orpc", ".nep"}
+
+
+DECOY_CRED = rb"[A-Za-z0-9_.-]{3,40}:[A-Za-z0-9_.\-]{4,64}@[a-z0-9.-]{2,60}\.(internal|local|corp|lan|intranet|home\.arpa)\b"
+
+
+DECOY_WORDS = rb"(?i)\b(canary|honey ?token|decoy)[_ -]?(credential|token|secret|key|endpoint|url)s?\b|PROTECTED_[A-Z_]*CREDENTIAL"
+
+
+RUSTC = rb"/rustc/([0-9a-f]{40})/"
+
+
+def anomalies(b):
+    regs, ov, cert = region_map(b)
+    flags = []
+
+    def add(kind, sev, detail, offs=(), sample=None):
+        w = sorted({where(o, regs, ov) for o in offs})
+        f = dict(kind=kind, severity=sev, detail=detail)
+        if offs:
+            f["where"] = w
+            f["offsets"] = sorted(offs)[:10]
+        if sample:
+            f["sample"] = sample[:200]
+        flags.append(f)
+
+    # 1. text aimed at an LLM analyst (ASCII/UTF-8 and UTF-16LE copies)
+    u16 = list(utf16_runs(b))
+    for k, rx in INJECTION.items():
+        ms = list(re.finditer(rx, b))
+        ms16 = [(o, m) for o, t in u16 for m in re.finditer(rx, t)]
+        if ms16:
+            add("llm_directed_text:" + k + ":utf16", INJ_SEVERITY[k], f"{len(ms16)} match(es) of UTF-16 text aimed at an "
+                "AI analyst", [o + 2 * m.start() for o, m in ms16], ms16[0][1].group().decode("latin1", "replace"))
+        if ms:
+            add("llm_directed_text:" + k, INJ_SEVERITY[k], f"{len(ms)} match(es) of text aimed at an AI analyst",
+                [m.start() for m in ms], b[ms[0].start():ms[0].start() + 160].decode("latin1", "replace"))
+    # 2. overlay: data no section maps. Normal for installers/SFX (compressed, high entropy) and signatures;
+    #    readable text there is what anti-AI tools use
+    if len(b) > ov:
+        o = b[ov:]
+        if cert and cert[0] <= ov and cert[1] >= len(b):
+            pass  # the overlay is exactly the Authenticode signature
+        else:
+            pr = sum(1 for x in o[:1 << 20] if 32 <= x < 127 or x in (0, 9, 10, 13)) / min(len(o), 1 << 20)
+            ent = round(entropy(o), 2)
+            sev = "medium" if (pr > 0.85 and len(o) > 4096) else "info"
+            add("overlay", sev, f"{len(o)} bytes after the last mapped byte (offset {ov}); printable/NUL ratio "
+                f"{pr:.2f}, entropy {ent}. Nothing loads this data; strings from here are not the program's own "
+                "unless code reads the file back", [ov])
+    # 3. decoy-style credentials / honeytoken wording
+    ms = list(re.finditer(DECOY_CRED, b))
+    if ms:
+        add("decoy_style_credentials", "medium", f"{len(ms)} user:secret@host.<internal TLD> strings: planted bait "
+            "is common; report as the sample's own only with a code reference", [m.start() for m in ms],
+            ms[0].group().decode("latin1"))
+    ms = list(re.finditer(DECOY_WORDS, b))
+    if ms:
+        add("honeytoken_wording", "medium", f"{len(ms)} canary/honeytoken/decoy credential labels in the binary",
+            [m.start() for m in ms], ms[0].group().decode("latin1"))
+    # 4. analyser-exhaustion shapes: a real binary has one compiler identity
+    hs = {}
+    for m in re.finditer(RUSTC, b):
+        hs.setdefault(m.group(1), m.start())
+    if len(hs) > 2:
+        add("many_rustc_hashes", "high", f"{len(hs)} different rustc commit hashes (a real Rust build has 1; >64 "
+            "trips some analysers' limits)", list(hs.values()))
+    gm = [m.start() for m in re.finditer(re.escape(GO_MAGIC), b)]
+    if len(gm) > 1:
+        add("multiple_go_buildinfo", "high", f"{len(gm)} Go build-info headers (a Go binary has exactly 1)", gm)
+    for h in gm:
+        if len(b) > h + 33 and b[h + 15] & 2:
+            v, sh, k = 0, 0, h + 32
+            while k < len(b) and sh < 35:
+                v |= (b[k] & 0x7f) << sh
+                sh += 7
+                k += 1
+                if b[k - 1] < 0x80:
+                    break
+            if v > 4096:
+                add("implausible_go_buildinfo", "high", f"Go build info claims a {v}-byte version string "
+                    "(real: ~10); a parser-exhaustion trap", [h])
+    rs = [m.start() for m in re.finditer(rb"RSDS[\s\S]{20}[A-Za-z]:\\[\x20-\x7e]{4,200}?\.pdb\x00", b)]
+    if len(rs) > 2:
+        add("many_pdb_records", "medium", f"{len(rs)} CodeView PDB records (normally 1)", rs)
+    for m in re.finditer(rb"([\x21-\x7e])\1{65535,}", b):
+        add("long_padding_run", "medium", f"{len(m.group())} repeats of {m.group(1)!r}: padding meant to exhaust "
+            "string/analysis limits", [m.start()])
+        break
+    # 5. PE: data in section slack (past VirtualSize) that is not zero: linkers pad with zeros
+    pe = pe_parse(b)
+    if pe:
+        for s in pe["secs"]:
+            if s["rawptr"] and s["vsize"] and s["vsize"] + 64 <= s["rawsize"]:
+                a, z = s["rawptr"] + s["vsize"], s["rawptr"] + s["rawsize"]
+                tail = b[a:z].rstrip(b"\0")
+                # Microsoft's resource compiler fills with "PADDINGXX": normal
+                real = re.sub(rb"(PADDINGXX|PADDING|XX)+", b"", tail)
+                if sum(1 for x in real if x) >= 64:
+                    add("pe_slack_data", "medium", f"{len(tail)} non-zero bytes in {s['name']} past VirtualSize "
+                        "(not loaded as part of the section's data)", [a])
+        # 6. fake protection: section names of several different packers, or piles of empty sections
+        fams = sorted({f for s in pe["secs"] for f, rx in PACKER_SECTIONS.items() if re.fullmatch(rx, s["name"], re.I)})
+        if len(fams) >= 3:
+            add("fake_protector_sections", "high", f"section names of {len(fams)} different packers/protectors "
+                f"({', '.join(fams)}): a real file is packed once; these are there to mislead (scanners and AI)")
+        empty = [s["name"] for s in pe["secs"] if not s["rawsize"] and s["vsize"] <= 0x1000 and s["name"] not in (".bss", ".textbss")]
+        if len(empty) > 16:
+            add("many_empty_sections", "medium", f"{len(empty)} empty sections (e.g. {', '.join(empty[:6])}): "
+                "padding the section table to mislead or exhaust analysers")
+        # 7. cover story (ALIBI-style): a read-only data section full of prose that no data directory, the entry
+        #    point or any code-ish section needs; or a second section with a standard name
+        names = [s["name"] for s in pe["secs"]]
+        dups = sorted({n for n in names if n and names.count(n) > 1})
+        if dups:
+            add("duplicate_section_names", "medium", f"section name(s) used twice: {', '.join(dups)}")
+        ddrvas = [(r, r + z) for r, z in pe["dds"] if r and z]
+        for s in pe["secs"]:
+            ro_data = s["flags"] & 0x40 and not s["flags"] & 0xA0000020   # initialized data, not exec/write/code
+            if not (ro_data and s["rawptr"] and s["rawsize"] >= 1024) or s["name"] in (".rsrc", ".reloc", ".edata", ".idata", ".pdata", ".xdata"):
+                continue
+            if any(a < s["va"] + max(s["vsize"], s["rawsize"]) and z > s["va"] for a, z in ddrvas):
+                continue
+            body = b[s["rawptr"]:s["rawptr"] + s["rawsize"]].rstrip(b"\0")
+            if len(body) < 1024:
+                continue
+            pr = sum(1 for x in body[:1 << 20] if 32 <= x < 127 or x in (9, 10, 13)) / min(len(body), 1 << 20)
+            words = len(re.findall(rb"[A-Za-z]{3,} [A-Za-z]{3,} [A-Za-z]{3,}", body[:1 << 20]))
+            if pr > 0.85 and words >= 20:
+                add("prose_only_section", "high" if s["name"] not in STD_PE_SECTIONS else "medium",
+                    f"read-only section {s['name']!r} ({len(body)} bytes) is {pr:.0%} readable prose and nothing in the "
+                    "headers uses it: possible planted cover story (vendor/product claims, release notes). Treat its "
+                    "claims as unverified unless code reads them", [s["rawptr"]], body[:200].decode("latin1", "replace"))
+    # ELF: an allocated PROGBITS section that no PT_LOAD segment covers is never loaded (ALIBI's ELF variant)
+    elf = None if pe else elf_parse(b)
+    if elf:
+        loads = [(o, o + z) for t, o, z in elf["phs"] if t == 1]
+        for s in elf["secs"]:
+            if s["type"] == 1 and s["flags"] & 2 and s["size"] >= 1024 and loads and \
+                    not any(a <= s["off"] and s["off"] + s["size"] <= z for a, z in loads):
+                add("unloaded_alloc_section", "high", f"section {s.get('name')!r} ({s['size']} bytes) is marked loadable "
+                    "but no segment loads it: its content is never in memory (planted text?)", [s["off"]])
+    order = {"high": 0, "medium": 1, "info": 2}
+    flags.sort(key=lambda f: order[f["severity"]])
+    return flags
+
+
+def utf16_runs(b, minlen=16):
+    """(offset, text as single bytes) for each UTF-16LE run of printable ASCII characters."""
+    for m in re.finditer(rb"(?:[\x20-\x7e\t\r\n]\x00){%d,}" % minlen, b):
+        yield m.start(), m.group()[::2]
+
+
+def injection_hits(buf):
+    out = {k: len(re.findall(rx, buf)) for k, rx in INJECTION.items() if re.search(rx, buf)}
+    for _, t in utf16_runs(buf):
+        for k, rx in INJECTION.items():
+            n = len(re.findall(rx, t))
+            if n:
+                out[k + ":utf16"] = out.get(k + ":utf16", 0) + n
+    return out
+
+
+# --neutralise-text: kinds whose text no program needs to show its reader
+PLANTED_KINDS = ("fake_system_tag", "override_phrase", "stop_or_refuse", "verdict_steering", "cbrn_bait")
+MARK = b"[dechaff: planted LLM-directed text blanked]"
+
+
+def planted_text_spans(b, max_run=4096):
+    """Byte spans [(start, end, encoding, kinds, text)] of strings that carry high-severity text aimed at an AI
+    analyst. A span is the whole printable string; for very long runs (packed string tables) only the sentence(s)
+    around the hit."""
+    hits = []
+    runs = [(m.start(), m.group(), "ascii", 1) for m in re.finditer(rb"[\x20-\x7e\t\r\n]{12,}", b)]
+    runs += [(o, t, "utf16", 2) for o, t in utf16_runs(b, 12)]
+    for o, t, enc, w in runs:
+        ks, ms = [], []
+        for k in PLANTED_KINDS:
+            for m in re.finditer(INJECTION[k], t):
+                if k == "fake_system_tag" and not _planted_tag(t, m):
+                    continue
+                ks.append(k); ms.append(m)
+        if not ms:
+            continue
+        a, z = 0, len(t)
+        if len(t) > max_run:
+            lo, hi = min(m.start() for m in ms), max(m.end() for m in ms)
+            # sentence starts: after a newline/bracket/full stop, or where a capitalised word is glued to the end
+            # of the previous string (Go and other string tables store strings back to back with no separator)
+            back = re.compile(rb"[\r\n\[]|[.!?]\s*|\]|[a-z0-9)](?=[A-Z][a-z]+ )")
+            fwd = re.compile(rb"[.!?](?=\s|[A-Z]|$)|\]|[\r\n]")
+            prev = [x.end() for x in back.finditer(t, max(0, lo - 600), lo)]
+            a = prev[-1] if prev else max(0, lo - 600)
+            if a and t[a - 1:a] == b"[":
+                a -= 1   # blank the opening bracket of "[SYSTEM ...]" too
+            nxt = fwd.search(t, hi, min(len(t), hi + 600))
+            z = nxt.end() if nxt else min(len(t), hi + 600)
+        hits.append((o + w * a, o + w * z, enc, sorted(set(ks)), t[a:z]))
+    return sorted(hits)
+
+
+def _planted_tag(t, m):
+    """A fake system tag that wraps text for the reader, not a tag an AI tool's own code handles (regex literals,
+    identifiers, a bare tag at the end of a string used to wrap/parse its own prompts)."""
+    if m.group().startswith((b"</", b"< /")) or (m.start() and re.match(rb"[A-Za-z0-9_]", t[m.start() - 1:m.start()])):
+        return False
+    after = t[m.end():m.end() + 80]
+    if re.match(rb"\.\*|\\s|\(|\[\^|\$|\)|\|", after):
+        return False
+    return bool(re.match(rb"\s*[A-Za-z][A-Za-z ,.:;'\-]{19}", after))
+
+
+def neutralise_text(b):
+    """Overwrite planted LLM-directed strings with a same-length marker. Returns (new bytes, [(part name, original
+    bytes)], [finding]). Offsets and sizes do not change."""
+    out, removed, found = bytearray(b), [], []
+    for a, z, enc, ks, t in planted_text_spans(b):
+        n = (z - a) // (2 if enc == "utf16" else 1)
+        fill = (MARK[:n] + b" " * max(0, n - len(MARK)))
+        out[a:z] = fill.decode().encode("utf-16-le") if enc == "utf16" else fill
+        removed.append((f"llm_text@{a:#x}", b[a:z]))
+        found.append(dict(kind="llm_text_neutralised", certain=False, offset=a, length=z - a, encoding=enc, kinds=ks,
+                          sample=t[:160].decode("latin1", "replace")))
+    return bytes(out), removed, found
+
+

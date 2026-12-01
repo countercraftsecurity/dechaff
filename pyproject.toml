@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dechaff"
+version = "0.1.0"
+description = "Detect and strip anti-AI layers (decoys, padding, text written to an AI analyst) from binaries"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["malware-analysis", "reverse-engineering", "anti-ai", "prompt-injection", "yara", "bla"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Topic :: Security",
+]
+
+[project.urls]
+Homepage = "https://github.com/darkCloudsAndSilverLinings/dechaff"
+Issues = "https://github.com/darkCloudsAndSilverLinings/dechaff/issues"
+
+[project.scripts]
+dechaff = "dechaff.cli:main"
+
+[tool.setuptools]
+packages = ["dechaff"]
