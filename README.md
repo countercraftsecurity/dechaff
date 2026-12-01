@@ -124,8 +124,19 @@ The repository contains no malware and no BLA output. Our wider validation (not 
   compile-time headers. Every strippable layer came back byte-identical, except the cases listed above.
 - 225 BLA-protected files from VirusTotal, first seen between July and November 2026.
 - 78 files with other anti-AI layers from VirusTotal (August to November 2026), covering the text kits described in docs/anti-ai.md.
+- The same BLA files with BLA's label words (bla, enclave, canary, shield, attestation, …) overwritten by random letters, as a user renaming them would: the YARA rules
+  still match 211 of the 226 files in our VirusTotal BLA hunt sets.
 - False-positive runs: the YARA rules over 72,457 clean system files, dechaff (with `--neutralise-text`) over 6,000:
   no hits, nothing changed.
+
+## Related work
+
+- SentinelLABS, ["Blinding LLM Agents"](https://www.sentinelone.com/labs/blinding-llm-agents-open-source-tool-aims-to-defeat-ai-assisted-reverse-engineering/)
+  (30 Nov 2026): BLA hunting on VirusTotal, the KREMLIN-derived `node.shielded.dll` pair, and structural YARA rules
+  ([SentineLabs/Yara](https://github.com/SentineLabs/Yara/blob/main/bla.yar)) that inspired our
+  `BLA_Structural_Multi_Runtime_Plant`. They found that a short briefing on BLA's traps let their agent finish in
+  minutes, where an unbriefed run hit its budget. dechaff takes the other route: it removes the layer, so the
+  agent never sees it. On those two samples `dechaff strip` cuts the same 1,164,798-byte trailer they describe.
 
 ## Contributing and security
 

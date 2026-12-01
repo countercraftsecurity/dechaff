@@ -6,6 +6,17 @@ submissions. Most BLA-protected files have 0-6 detections, so do not filter on d
 
 The YARA rules in [`rules/`](../rules/) work for Livehunt and Retrohunt.
 
+The queries below key on BLA's stock labels, which anyone can rename in its generator. For relabelled builds, use
+the structural rule `BLA_Structural_Multi_Runtime_Plant` in [`rules/bla.yar`](../rules/bla.yar). It looks only at the
+runtime metadata BLA has to keep real for its parser traps to work: Rust compiler paths from many different
+compilers, 4+ Electron fuse sentinels, 8+ Dart snapshot headers, Go build info. Two of those in one native file,
+or Rust paths from 32+ compilers, is the BLA plant. In our tests (BLA's label words overwritten with random
+letters in the 226 files of our VirusTotal BLA hunts) it still matched 181 of them, the full rule set 211, with no hits on 39,546
+clean files. SentinelLABS published the idea first, with their own rule set
+([bla.yar](https://github.com/SentineLabs/Yara/blob/main/bla.yar), see
+["Blinding LLM Agents"](https://www.sentinelone.com/labs/blinding-llm-agents-open-source-tool-aims-to-defeat-ai-assisted-reverse-engineering/));
+on our corpus it found nothing ours missed, but both sets are worth running.
+
 ## BLA
 
 | Target | Query |
