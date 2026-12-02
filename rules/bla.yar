@@ -247,8 +247,6 @@ rule BLA_37_Format_Markers
   (/rustc/<40 hex>/), Electron fuse sentinels, Dart snapshot headers, Go build info. A normal program carries
   at most one of these runtimes, and its Rust paths all name one compiler. BLA plants several runtimes at once
   and its Rust paths name many different compilers.
-  Credit: SentinelLABS ("Blinding LLM Agents", 2026-11-30) showed that BLA is best hunted by its trap
-  structures; this is our own, simpler take on that idea. Their rule set: github.com/SentineLabs/Yara (bla.yar).
 */
 private rule DCF_Runtime_Rust   // 16+ Rust compiler paths, consecutive ones naming different compilers 8+ times
 {

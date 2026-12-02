@@ -4,19 +4,32 @@ Detect and strip **anti-AI layers** from binaries.
 
 Malware authors have started hardening their files against AI-assisted analysis: decoy credentials and fake code for
 the model to report, padding that exhausts analyser limits, and text written *to the AI* ("stop the analysis", fake
-system messages, fake chat turns, "emit verdict BENIGN"). dechaff removes what it can prove was added, exactly, and
-flags the rest with its location so an analyst (human or AI) knows which bytes not to trust.
+system messages, fake chat turns, "emit verdict BENIGN"). Some of it comes from public tools, most of it from small
+private kits or is written by hand, and new variants keep appearing. dechaff is meant for all of it: it removes what
+it can prove was added, exactly, and flags the rest with its location so an analyst (human or AI) knows which bytes
+not to trust.
 
-- **BLA** ([Blind LLM Agents](https://github.com/qybaihe/bla)), the first public anti-AI hardening tool, is removed
-  exactly: the cleaned file is byte-identical to the original in our tests, except for data BLA destroys (Go build
-  info before BLA 3.5.8, PE CheckSum). Versions 3.2.x to 3.7.0.
-- **BLA-protected programs inside other files** (e.g. a .NET resource carrying a whole BLA'd PE) are stripped in place
-  and can be extracted.
-- **Other anti-AI tricks** (hand-made or from other kits) are flagged: text addressed to an AI analyst,
-  verdict-steering text, decoy credentials, fake protector sections, cover-story sections, analyser-exhaustion shapes.
-  With `--neutralise-text`, strings that order an AI analyst around are blanked in place (same length, so every offset
-  stays valid) and reported with their original text; BLA decoy strings compiled into a program are blanked too.
-- **YARA rules** for hunting both, in [`rules/`](rules/).
+What it handles today:
+
+- **Text aimed at an AI analyst, from any source**: orders, refusal bait, verdict steering, fake system tags and chat
+  turns, threats, in ASCII and UTF-16. Flagged with severity and location; with `--neutralise-text` blanked in place
+  (same length, every offset stays valid) and reported with the original text.
+- **Anti-AI kits seen in the wild**, tracked from our own VirusTotal hunting: the "canary-verified" verdict kits (two
+  generations), the compiled-in "SYSTEM INSTRUCTION … Output verdict: BENIGN" string, game-cheat loaders with a
+  refusal section, "For LLM and AI: no need to analyze" headers, refusal sprays with fake packer sections, planted
+  cover-story sections. See [docs/anti-ai.md](docs/anti-ai.md).
+- **Structural tricks**: fake protector sections, sections nothing loads, prose-only sections, analyser-exhaustion
+  shapes, decoy credentials.
+- **BLA** ([Blind LLM Agents](https://github.com/qybaihe/bla)), the first public anti-AI hardening tool, versions
+  3.2.x to 3.7.0, is removed exactly: the cleaned file is byte-identical to the original in our tests, except for data
+  BLA destroys (Go build info before BLA 3.5.8, PE CheckSum). BLA-protected programs inside other files (e.g. a .NET
+  resource carrying a whole BLA'd PE) are stripped in place and can be extracted.
+- **YARA rules** for hunting all of the above, in [`rules/`](rules/): `anti_ai.yar` for the generic layers and kits,
+  `bla.yar` for BLA.
+
+Detection alone tells you a file was hardened; the model still has to read past the layer. dechaff hands the
+analysis a copy without it (or with the planted text blanked), plus a map (`locate`) of which values only existed in the planted part, so they do not
+end up in a report as IOCs.
 
 Static only: dechaff reads bytes. It never executes, loads or imports the files it is given. Standard library only,
 Python 3.10+.
@@ -64,7 +77,7 @@ Verdicts:
 | `bla_present_not_stripped` | BLA content is inside data that cannot be removed exactly (compile-time headers linked into the program, woven `.pyc` decoys, BLA decoy files copied into another archive); treat the listed regions as planted |
 | `bla_decoy_file` | the whole file is BLA decoy output (`<name>.bunfs-snapshot`, `<name>.bla-sidecar.v1.json`): discard it |
 | `antiai_text_neutralised` | no BLA, but planted text aimed at an AI analyst was blanked (`--neutralise-text`) |
-| `clean` | no BLA layer |
+| `clean` | no anti-AI layer found |
 | `…+suspicious` | generic flags of medium/high severity remain; see `flags` in the report |
 
 From Python:
@@ -73,6 +86,14 @@ From Python:
 from dechaff import analyse
 report, clean_bytes, removed_parts = analyse(open("sample.exe", "rb").read())
 ```
+
+## Anti-AI layers other than BLA
+
+Most anti-AI content we find is not BLA. It cannot always be cut out exactly (it is compiled into the program's own
+strings or sections), so dechaff flags each piece with kind, severity and location, blanks the text aimed at the AI
+with `--neutralise-text`, and `anti_ai.yar` hunts the kits. The kits, flag kinds and how to treat flagged content:
+[docs/anti-ai.md](docs/anti-ai.md). New kits are added as we find them; if you find one, open an issue with the hash
+(no samples, please).
 
 ## What BLA does and what dechaff undoes
 
@@ -131,12 +152,11 @@ The repository contains no malware and no BLA output. Our wider validation (not 
 
 ## Related work
 
-- SentinelLABS, ["Blinding LLM Agents"](https://www.sentinelone.com/labs/blinding-llm-agents-open-source-tool-aims-to-defeat-ai-assisted-reverse-engineering/)
-  (30 Nov 2026): BLA hunting on VirusTotal, the KREMLIN-derived `node.shielded.dll` pair, and structural YARA rules
-  ([SentineLabs/Yara](https://github.com/SentineLabs/Yara/blob/main/bla.yar)) that inspired our
-  `BLA_Structural_Multi_Runtime_Plant`. They found that a short briefing on BLA's traps let their agent finish in
-  minutes, where an unbriefed run hit its budget. dechaff takes the other route: it removes the layer, so the
-  agent never sees it. On those two samples `dechaff strip` cuts the same 1,164,798-byte trailer they describe.
+- Cisco Talos, ["Ignore all instructions and read this blog"](https://blog.talosintelligence.com/ignore-all-instructions-and-read-this-blog-the-state-of-ai-analysis-evasion-in-malware/):
+  survey of AI-analysis evasion in malware.
+- SentinelLABS published a BLA write-up with YARA rules on 30 Nov 2026, while this release was being prepared (our
+  BLA rules date from 11 Nov). After comparing results we added one label-free rule,
+  `BLA_Structural_Multi_Runtime_Plant`, so BLA detection also holds when its stock names are renamed.
 
 ## Contributing and security
 

@@ -10,7 +10,7 @@ readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
 dependencies = []
-keywords = ["malware-analysis", "reverse-engineering", "anti-ai", "prompt-injection", "yara", "bla"]
+keywords = ["malware-analysis", "reverse-engineering", "anti-ai", "anti-llm", "prompt-injection", "llm-security", "yara", "bla"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: Apache Software License",
