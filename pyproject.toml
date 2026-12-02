@@ -19,8 +19,8 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/darkCloudsAndSilverLinings/dechaff"
-Issues = "https://github.com/darkCloudsAndSilverLinings/dechaff/issues"
+Homepage = "https://github.com/countercraftsecurity/dechaff"
+Issues = "https://github.com/countercraftsecurity/dechaff/issues"
 
 [project.scripts]
 dechaff = "dechaff.cli:main"
