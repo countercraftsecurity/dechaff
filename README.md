@@ -37,7 +37,7 @@ Python 3.10+.
 ## Install
 
 ```bash
-pip install git+https://github.com/darkCloudsAndSilverLinings/dechaff
+pip install git+https://github.com/countercraftsecurity/dechaff
 ```
 
 or just clone the repository and run `python3 -m dechaff` from it.
