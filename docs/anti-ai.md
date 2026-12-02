@@ -1,7 +1,7 @@
-# Generic anti-AI flags
+# Anti-AI layers beyond BLA
 
-Beyond BLA, anti-AI tricks in the wild are mostly hand-made or come from small kits. dechaff does not remove them
-(it cannot prove which bytes were planted) but flags each one with its severity and location (`where`: section name,
+Most anti-AI tricks in the wild are hand-made or come from small private kits, and new ones keep appearing.
+dechaff does not cut them out (it cannot prove which bytes were planted) but flags each one with its severity and location (`where`: section name,
 `overlay`, `headers/gap`, or an archive member), so the analyst can treat that region as untrusted.
 
 **high** = no normal program has this. **medium** = odd, needs context. **info** = for the record.
