@@ -61,7 +61,14 @@ dechaff strip sample.exe -o sample.clean.exe --neutralise-text --extract-embedde
 
 # which region holds each value of an IOC list? was it only in the removed layer?
 dechaff locate sample.clean.exe iocs.txt --original sample.exe
+
+# clean text on its way to a model (strings, FLOSS, decompiler output, tool results): blank planted text, mask
+# trigger terms that can make a model's safety or censorship layer stop the analysis, check base64/hex runs.
+# Every change is logged with the original line
+floss sample.exe | dechaff filter --log filtered.jsonl > strings.txt
 ```
+
+`dechaff filter` has two modes (`strict`, the default, and `extended`) and its own page: [docs/filter.md](docs/filter.md).
 
 Example summary line:
 

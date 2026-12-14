@@ -8,6 +8,8 @@ import sys
 from . import __version__
 from ._parse import region_map, sha256, where
 from .core import analyse, decoy_values, removed_strings, summary
+from .textfilter import MODES, Filter
+from .terms import TERMS
 
 
 def _read(p):
@@ -94,6 +96,37 @@ def cmd_locate(a):
     return 0
 
 
+def cmd_filter(a):
+    """Text in, cleaned text out: for strings/FLOSS/decompiler output or tool results on their way to an AI model."""
+    if a.list_terms:
+        for c, m, rx, note in TERMS:
+            if a.mode == "extended" or m == "strict":
+                rx = rx if isinstance(rx, bytes) else rx.encode()
+                print(f"{m:8} {c:14} {rx.decode('utf-8', 'replace')}" + (f"   # {note}" if note else ""))
+        return 0
+    f = Filter(a.mode)
+    srcs = a.files or ["-"]
+    data = b"".join(sys.stdin.buffer.read() if p == "-" else _read(p) for p in srcs)
+    out = f.run(data)
+    if a.output:
+        with open(a.output, "wb") as g:
+            g.write(out)
+    else:
+        sys.stdout.buffer.write(out)
+        sys.stdout.buffer.flush()
+    s = f.summary()
+    if a.log:
+        with open(a.log, "w", encoding="utf-8") as g:
+            g.write(json.dumps({"summary": s}, ensure_ascii=False) + "\n")
+            for r in f.records:
+                g.write(json.dumps(r, ensure_ascii=False) + "\n")
+    if f.records or not a.quiet:
+        hint = "" if a.log else " (no --log given: the originals are not kept)"
+        print(f"dechaff filter [{a.mode}]: {s['blanked']} planted text blanked, {s['masked']} terms masked, "
+              f"{s['encoded_masked']} encoded runs masked{hint}", file=sys.stderr)
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="dechaff", description="Detect and strip anti-AI layers (decoys, padding, text "
                                  "written to an AI analyst) from binaries. Static only: nothing is executed.")
@@ -123,6 +156,19 @@ def main(argv=None):
     s.add_argument("values", help="text file, one value per line (e.g. the IOCs from a report)")
     s.add_argument("--original", help="the file before stripping: also say whether a value was only in the removed layer")
     s.set_defaults(fn=cmd_locate)
+    s = sub.add_parser("filter", help="clean a text stream (strings, FLOSS, decompiler output, tool results) before "
+                       "it reaches an AI model: blank planted LLM-directed text, mask trigger terms, check base64/hex runs")
+    s.add_argument("files", nargs="*", help="text files (default: stdin)")
+    s.add_argument("-o", "--output", help="write the cleaned text here (default: stdout)")
+    s.add_argument("--mode", choices=MODES, default="strict",
+                   help="strict (default): planted text and terms that almost never occur in legitimate software. "
+                        "extended: also broader words (suicide, anthrax, Tiananmen, Xi Jinping ...) and medium kinds "
+                        "(AI-addressed text, chat templates): for pipelines that cannot afford a refusal")
+    s.add_argument("--log", metavar="PATH", help="JSON lines: a summary, then one record per change with the original "
+                   "line, so the analyst can see everything that was filtered (ids match the markers in the output)")
+    s.add_argument("--list-terms", action="store_true", help="print the terms active in --mode and exit")
+    s.add_argument("-q", "--quiet", action="store_true", help="no stderr summary when nothing was changed")
+    s.set_defaults(fn=cmd_filter)
     a = ap.parse_args(argv)
     return a.fn(a)
 
