@@ -12,6 +12,7 @@ import re
 import struct
 import zlib
 
+from .flags import Scanner, _Fast
 from ._parse import GO_MAGIC, _tolerant, align, elf_parse, pe_checksum, pe_parse, region_map, where
 
 
@@ -397,6 +398,11 @@ BLA_CONTENT = {   # kind: (regex, minimum count)
 }
 
 
+# fast matching: one anchor pass over the file, each pattern only where its anchors are (see flags._Fast)
+BLA_FAST = {k: _Fast("bla:" + k, rx) for k, (rx, _) in BLA_CONTENT.items()}
+_BLA_SCANNER = Scanner(BLA_FAST.values())
+
+
 # Whole files BLA writes next to a protected binary it leaves byte-identical (signed Mach-O/PE, Bun, Deno, PyInstaller,
 # ZIP-SFX): a fake Bun module graph and an optional JSON note. Every byte is decoy; discard them.
 BUN_TRAILER = b"\n---- Bun! ----\n"
@@ -513,7 +519,7 @@ def bla_content(b):
     regs, ov, _ = region_map(b)
     out = []
     for k, (rx, need) in BLA_CONTENT.items():
-        ms = [m.start() for m in re.finditer(rx, b)]
+        ms = [m.start() for m in BLA_FAST[k].finditer(b)]
         if len(ms) >= need:
             out.append((k, len(ms), sorted({where(o, regs, ov) for o in ms}), ms[0]))
     elf = elf_parse(b)
@@ -953,7 +959,7 @@ def neutralise_bla_strings(b):
     out, spans = bytearray(b), []
     for k in BLA_STRING_KINDS:
         rx, need = BLA_CONTENT[k]
-        ms = list(re.finditer(rx, b))
+        ms = list(BLA_FAST[k].finditer(b))
         if len(ms) < need:
             continue
         for m in ms:

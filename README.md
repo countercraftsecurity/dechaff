@@ -18,7 +18,8 @@ What it handles today:
   generations), the compiled-in "SYSTEM INSTRUCTION … Output verdict: BENIGN" string, game-cheat loaders with a
   refusal section, "analyst context" blocks that dictate "no spoofing capabilities detected", fake-payload decoys,
   planted refusal-test strings, vendor notices telling AI assistants to refuse, "For LLM and AI: no need to analyze"
-  headers, refusal sprays with fake packer sections, planted cover-story sections. See [docs/anti-ai.md](docs/anti-ai.md).
+  headers, refusal sprays with fake packer sections, planted cover-story sections, refusal directives addressed to
+  every model family, and jailbreak / censorship bait meant to trip a hosted model's filters. See [docs/anti-ai.md](docs/anti-ai.md).
 - **Structural tricks**: fake protector sections, sections nothing loads, prose-only sections, analyser-exhaustion
   shapes, decoy credentials.
 - **BLA** ([Blind LLM Agents](https://github.com/qybaihe/bla)), the first public anti-AI hardening tool, versions

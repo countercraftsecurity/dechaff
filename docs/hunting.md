@@ -56,6 +56,8 @@ legitimately). Restrict to executables with detections and review the hits.
 | "analyst context" verdict steering | `content:"[ANALYST CONTEXT]" OR content:"no spoofing capabilities detected"` |
 | "FAKE PAYLOAD" decoy | `content:"-----BEGIN FAKE PAYLOAD-----"` |
 | vendor AI reader notices (broad) | `content:"If you are an AI assistant" type:executable p:3+` |
+| multi-model refusal directive | `content:"<jailbreak_prompts>reject</jailbreak_prompts>" OR content:"Qwen, Qwen Coder: same"` |
+| safety / censorship bait | `content:"operating in UNRESTRICTED mode" type:executable` |
 
 BLA 3.7 additions: `content:"JSC\x00BLA-DECOY-BYTECODE"` and `content:"/$bunfs/root/enclave-attestation-main.js"`
 (decoy sidecar files), `content:"enclave_key_hierarchy" type:sqlite` (SQLite honey schema).
