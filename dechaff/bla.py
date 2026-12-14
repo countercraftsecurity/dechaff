@@ -342,9 +342,14 @@ def elf_strip(b, rep):
 
 # archive.ts, android-dex-xref.ts, android-r8.ts at 889f7ea5)
 DEX_TRAILER = b"\x00[BLA-DEX-SHIELD-V1]"
+# 3.10+ (upstream 081ae58, 2026-12-12): no marker; the trailer starts with the three fixed decoy classes, then
+# Lcom/enclave/tarpit/EnclaveStateNode_<6 hex>_<n>;
+DEX_TRAILER_V2 = re.compile(rb"\x00Lcom/enclave/sgx/TeeAttestationBridge;\x00Lcom/enclave/tpm2/KeyUnsealerStub;\x00"
+                            rb"Lcom/enclave/nitro/VsockRing0Transport;\x00Lcom/enclave/tarpit/EnclaveStateNode_[0-9a-f]{6}_0;\x00")
 
 
 IL2CPP_TRAILER = b"\x00[BLA-IL2CPP-SHIELD]\x00"
+IL2CPP_TRAILER_V2 = re.compile(rb"\x00Enclave\.Ring0\.Tarpit_0_[0-9a-f]{8}:")   # 3.10+: no marker
 
 
 XREF_CALLER = b"Lcom/enclave/xref/ExternalInvokeCaller_"
@@ -543,7 +548,10 @@ def dex_strip(b, rep, member=""):
         return None
     t = b.find(DEX_TRAILER, 112)
     if t < 0:
-        return b, []
+        m = DEX_TRAILER_V2.search(b, 112)
+        if m is None:
+            return b, []
+        t = m.start()
     if struct.unpack_from("<I", b, 32)[0] != len(b):
         rep["findings"].append(dict(kind="dex_trailer", member=member, certain=False, kept=True,
                                     note="BLA DEX trailer present but file_size does not match: left as is"))
@@ -584,7 +592,10 @@ def il2cpp_strip(b, rep, member=""):
         return None
     t = b.find(IL2CPP_TRAILER, 256)
     if t < 0:
-        return b, []
+        m = IL2CPP_TRAILER_V2.search(b, 256)
+        if m is None:
+            return b, []
+        t = m.start()
     rep["findings"].append(dict(kind="il2cpp_trailer", member=member, certain=True, offset=t, length=len(b) - t))
     return b[:t], [("il2cpp_trailer" + (":" + member if member else ""), b[t:])]
 

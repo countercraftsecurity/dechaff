@@ -37,6 +37,12 @@ class ExactRestore(unittest.TestCase):
     def test_dex_trailer(self):
         self.check(B.dex_with_trailer())
 
+    def test_dex_trailer_310_no_marker(self):
+        self.check(B.dex_with_trailer_310())
+
+    def test_il2cpp_trailer_310_no_marker(self):
+        self.check(B.il2cpp_with_trailer_310())
+
     def test_jvm_attribute(self):
         self.check(B.jvm_with_attribute())
 

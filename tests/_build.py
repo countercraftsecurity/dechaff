@@ -116,6 +116,20 @@ def dex_with_trailer():
     return orig, _dex_fix(orig + bla.DEX_TRAILER + b"\0Lcom/enclave/sgx/TeeAttestationBridge;\0" + chaff())
 
 
+def dex_with_trailer_310():
+    """BLA 3.10+: same trailer without the [BLA-DEX-SHIELD-V1] marker."""
+    orig = dex()
+    classes = [b"Lcom/enclave/sgx/TeeAttestationBridge;", b"Lcom/enclave/tpm2/KeyUnsealerStub;",
+               b"Lcom/enclave/nitro/VsockRing0Transport;"] + [b"Lcom/enclave/tarpit/EnclaveStateNode_a1b2c3_%d;" % i for i in range(28)]
+    return orig, _dex_fix(orig + b"\0" + b"\0".join(classes) + b"\0" + chaff() + b"\0")
+
+
+def il2cpp_with_trailer_310():
+    orig = b"\xaf\x1b\xb1\xfa" + bytes(range(256)) * 2
+    lits = [b"Enclave.Ring0.Tarpit_%d_%08x:" % (i, 0x1234abcd + i) + chaff()[:40] for i in range(32)]
+    return orig, orig + b"\0" + b"\0".join(lits) + b"\0"
+
+
 # ------------------------------------------------------------------ JVM
 def _utf8(s):
     return b"\x01" + struct.pack(">H", len(s)) + s
