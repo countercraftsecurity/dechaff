@@ -193,6 +193,21 @@ def apk_with_bla_shield():
     return BASE_APK, _zip(BASE_APK + extra)
 
 
+def apk_with_rebrand():
+    """BLA fork with another name (VT 2026-12-15: "WEX shield")."""
+    extra = [("assets/wex-shield/wex-canary-tokens.txt", b"PROTECTED_CANARY_CREDENTIAL=wex_canary_synthetic_kms_d1a3_662b73e8\n"),
+             ("assets/wex-shield/AndroidManifest-decoy.xml", b"<!-- wex-shield: decoy AndroidManifest -->"),
+             ("assets/wex-shield/wex-attestation-manifest.json", b'{"schema":"wex-archive-enclave-shield/v1"}')]
+    return BASE_APK, _zip(BASE_APK + extra)
+
+
+def apk_rebrand_lookalike():
+    """Not BLA: an app's own assets/foo-shield/ folder without the manifest schema."""
+    m = BASE_APK + [("assets/foo-shield/foo-attestation-manifest.json", b'{"schema":"foo-config/v2"}'),
+                    ("assets/foo-shield/readme.txt", b"shield assets")]
+    return m, _zip(m)
+
+
 def apk_with_old_layout():
     extra = [("assets/enclave/bla-attestation-manifest.json", b'{"schema":"bla-archive-enclave-shield/v1"}'),
              ("assets/enclave/tee_bridge_stub_1e9533.properties", b"# x\nenclave.cid=16\n")]

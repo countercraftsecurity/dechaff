@@ -356,6 +356,9 @@ XREF_CALLER = b"Lcom/enclave/xref/ExternalInvokeCaller_"
 
 
 APK_DECOY_DIR = "assets/bla-shield/"      # BLA refuses input that already has entries here: all of it is BLA's
+# rebranded forks keep the layout with another name (2026-12-15, "WEX shield": assets/wex-shield/wex-attestation-manifest.json
+# with schema "wex-archive-enclave-shield/v1"); such a folder counts only when that manifest and schema are present
+REBRAND_MANIFEST_RX = re.compile(r"assets/([a-z]{2,8})-shield/\1-attestation-manifest\.json")
 
 
 APK_DECOY_JNI = "lib/arm64-v8a/libbla_enclave_jni.so"
@@ -367,8 +370,8 @@ APK_DECOY_JNI = "lib/arm64-v8a/libbla_enclave_jni.so"
 # banners, hence the structural RTTI/class-name probes.
 BLA_CONTENT = {   # kind: (regex, minimum count)
     "native_banner": (rb"\[BLA-(NATIVE-SHIELD-V1|TARPIT-V1|GO-MAPPED|FLUTTER-MAPPED|DEX-SHIELD-V1|IL2CPP-SHIELD|DEX-XREF-V1|JVM-ENCLAVE:)", 1),
-    "other_banner": (rb"BLA_(DOTNET_CLR|JVM)_SHIELD_V1|BlaEnclaveDelegation|bla-(archive|wasm)-enclave-shield/v1|bla-jvm-enclave-v1", 1),
-    "canary_labels": (rb"PROTECTED_CANARY_CREDENTIAL|COGNITIVE_ARMOR|bla_canary_synthetic_|attestation_interlock\([a-z_]+\): |"
+    "other_banner": (rb"BLA_(DOTNET_CLR|JVM)_SHIELD_V1|BlaEnclaveDelegation|\b[a-z]{2,8}-(archive|wasm)-enclave-shield/v1|bla-jvm-enclave-v1", 1),
+    "canary_labels": (rb"PROTECTED_CANARY_CREDENTIAL|COGNITIVE_ARMOR|\b[a-z]{2,8}_canary_synthetic_|attestation_interlock\([a-z_]+\): |"
                       rb"(kms_enclave_lease|scm_quorum_ticket)_[0-9a-z]{2,12}_[0-9a-f]{8}", 1),
     "decoy_rtti": (rb"_ZTS31EnclaveRing0AttestationVerifier|_ZTS28Tpm2Pcr0MonotonicQuoteSealer|\.\?AVEnclaveRing0Transport@", 1),
     "decoy_dex_classes": (rb"Lcom/enclave/(sgx/TeeAttestationBridge|tpm2/KeyUnsealerStub|nitro/VsockRing0Transport);", 1),
@@ -580,7 +583,7 @@ def is_decoy_xref_dex(b):
 # enclave/shadow_module_<6 hex>.json; dropped only when BLA's manifest with its schema is present
 # pre-Oct-27 2026 BLA (before 3129dbd) put APK decoys here too: assets/enclave/tee_bridge_stub_<6hex>.properties
 # (enclave/ is a common folder name: only BLA's own file names count there; bla-shield/ is BLA's)
-NESTED_DECOY_RX = re.compile(r"/bla-shield/(bla-attestation-manifest\.json|bla-canary-tokens\.txt|tee_bridge_stub_[0-9a-f]{6}\.properties)$"
+NESTED_DECOY_RX = re.compile(r"/(bla|wex)-shield/(\1-attestation-manifest\.json|\1-canary-tokens\.txt|tee_bridge_stub_[0-9a-f]{6}\.properties)$"
                              r"|/enclave/(bla-attestation-manifest\.json|bla-canary-tokens\.txt)$")
 ZIP_DECOY_RX = re.compile(r"assets/enclave/(bla-attestation-manifest\.json|bla-canary-tokens\.txt|tee_bridge_stub_[0-9a-f]{6}\.properties)"
                           r"|enclave/shadow_module_[0-9a-f]{6}\.json")
@@ -750,6 +753,15 @@ def apk_strip(b, rep):
         zip_bla = b"bla-archive-enclave-shield/v1" in zin.read("assets/enclave/bla-attestation-manifest.json")
     except KeyError:
         pass
+    decoy_dirs = [APK_DECOY_DIR]
+    for i in infos:
+        m = REBRAND_MANIFEST_RX.fullmatch(i.filename)
+        if m and m.group(1) != "bla" and i.file_size < 2**20:
+            if (m.group(1) + "-archive-enclave-shield/v1").encode() in zin.read(i.filename)[:4096]:
+                decoy_dirs.append("assets/%s-shield/" % m.group(1))
+                rep["findings"].append(dict(kind="bla_rebrand", brand=m.group(1), certain=True,
+                                            note="BLA layout under another name (fork or rebrand)"))
+    decoy_dirs = tuple(decoy_dirs)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as zout:
         for i in infos:
@@ -757,7 +769,7 @@ def apk_strip(b, rep):
             if i.file_size > 512 * 2**20:
                 zout.writestr(i, zin.read(n)); continue
             data = zin.read(n)
-            if n.startswith(APK_DECOY_DIR):
+            if n.startswith(decoy_dirs):
                 removed.append(("apk_decoy_asset:" + n, data))
                 rep["findings"].append(dict(kind="apk_decoy_asset", member=n, certain=True, length=len(data)))
                 continue
@@ -797,7 +809,7 @@ def apk_strip(b, rep):
             zout.writestr(i, new)
             if data[:4] in (b"dex\n", b"\x7fELF") or data[:2] == b"MZ" or n.startswith("assets/"):
                 analysed.append((n, new))
-    nested = sorted(n for n in (i.filename for i in infos) if NESTED_DECOY_RX.search(n) and not n.startswith(APK_DECOY_DIR))
+    nested = sorted(n for n in (i.filename for i in infos) if NESTED_DECOY_RX.search(n) and not n.startswith(decoy_dirs))
     if nested:
         rep["findings"].append(dict(kind="nested_bla_decoy_members", certain=False, kept=True, count=len(nested),
                                     members=nested[:20], note="BLA's decoy member names below another folder (archive "

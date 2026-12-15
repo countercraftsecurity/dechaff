@@ -18,6 +18,7 @@ rule BLA_Marker_Strings
         $go1 = "[BLA-GO-MAPPED]"
         $go2 = "github.com/bla/mapped-buildinfo"
         $can = "bla_canary_synthetic_"
+        $canr = /[a-z]{2,8}_canary_synthetic_[a-z]{3}_/   // rebranded forks (2026-12-15: wex_canary_synthetic_kms_)
         $can2 = /(kms_enclave_lease|scm_quorum_ticket)_[0-9a-z]{2,12}_[0-9a-f]{8}/   // 3.4.3+ canary token names
         $pcc = "PROTECTED_CANARY_CREDENTIAL"
         $arm = "COGNITIVE_ARMOR"
@@ -140,6 +141,7 @@ rule BLA_APK_Decoy_Members
         $d4 = /assets\/enclave\/tee_bridge_stub_[0-9a-f]{6}\.properties/
         $d5 = "/bla-shield/bla-attestation-manifest.json"   // nested below another folder (re-packed after BLA)
         $d6 = "/bla-shield/bla-canary-tokens.txt"
+        $d7 = /\/([a-z]{2,8})-shield\/[a-z]{2,8}-(attestation-manifest\.json|canary-tokens\.txt)/   // rebranded forks (wex-shield)
     condition:
         uint32(0) == 0x04034B50 and any of them
 }

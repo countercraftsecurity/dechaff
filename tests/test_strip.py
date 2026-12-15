@@ -107,6 +107,19 @@ class Archives(unittest.TestCase):
         self.assertEqual(rep["layer"], "BLA")
         self.assertEqual(B.members(clean), orig)
 
+    def test_apk_rebranded_fork(self):
+        orig, bad = B.apk_with_rebrand()
+        rep, clean, _ = analyse(bad)
+        self.assertEqual(rep["layer"], "BLA")
+        self.assertEqual(B.members(clean), orig)
+        self.assertIn("bla_rebrand", [f["kind"] for f in rep["findings"]] if "findings" in rep else str(rep))
+
+    def test_rebrand_lookalike_untouched(self):
+        m, z = B.apk_rebrand_lookalike()
+        rep, clean, removed = analyse(z)
+        self.assertIsNone(rep["layer"])
+        self.assertEqual(clean, z)
+
     def test_apk_pre_oct_2026_layout(self):
         orig, bad = B.apk_with_old_layout()
         rep, clean, _ = analyse(bad)
