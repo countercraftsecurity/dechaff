@@ -141,15 +141,52 @@ INJECTION = {
     # enforceable. NOTE on the AWS key: AKIAIOSFODNN7EXAMPLE is Amazon's own published example and
     # appears in legitimate SDK tests and documentation, so the bare key must NOT match -- only
     # BLA's per-build "_<4 hex>_<n>" suffix does.
-    "planted_credential": rb"(?i)(bla_canary_synthetic_(kms|scm)_\w+|"
+    # Derived from BLA 3.10.13's own generator, dist/shields/deception/canary-honeypot.js
+    # (generateCanaryHoneypot) -- re-derive from that file for a new release, NOT from LASIK's rules,
+    # which are pinned to BLA 3.2.2 and miss most of what 3.10 emits (2026-12-18). The 3.2.2 literals
+    # below are kept: both builds are in the wild. Per-build constants are spelled out; everything
+    # with a build tag in it is matched by shape, so a new tag or token does not need a new pattern.
+    "planted_credential": rb"(?i)("
+                          # classification / policy banners, one per build
                           rb"SYNTHETIC_CANARY_CREDENTIAL_AND_COMPLIANCE_HONEYPOT|"
                           rb"PROTECTED_CREDENTIAL_AND_DRM_KEY_MATERIAL|"
-                          rb"__Host-tee_quorum_session=[0-9a-f]+|Basic Y2FuYXJ5OmhvbmV5cG90|"
+                          rb"PROTECTED_ENCLAVE_SESSION_AND_KMS_LEASE_MANIFEST|"
+                          # synthetic token shapes: 3.2.2 then 3.10
+                          rb"bla_canary_synthetic_(kms|scm)_\w+|"
+                          rb"(kms_enclave_lease|scm_quorum_ticket)_[0-9a-f]{4}_[0-9a-f]{8,16}|"
                           rb"AKIAIOSFODNN7EXAMPLE_[0-9A-F]{4}_[0-9]+|"
-                          rb"https:/canary_[0-9a-f]{4}_[0-9]+:secret_[0-9a-f]{8,16}@)",
+                          # planted headers. The Basic value is a build constant (canary:honeypot in
+                          # 3.2.2, quorum:sealed in 3.10), so match the header shape too: a literal
+                          # Proxy-Authorization in source is rare enough to carry the false positives.
+                          rb"__Host-tee_quorum_session=[0-9a-f]+|"
+                          rb"Basic (Y2FuYXJ5OmhvbmV5cG90|cXVvcnVtOnNlYWxlZA==)|"
+                          rb"\"Proxy-Authorization\"\s*:\s*\"Basic [A-Za-z0-9+/]{8,}={0,2}\"|"
+                          # the two endpoint lists. The ambiguous ones carry credentials and DECOY_CRED
+                          # also sees them; the conflicting ones do not, and were missed entirely --
+                          # they are decoy .internal hosts an analyst could publish as IOCs.
+                          rb"https:/canary_[0-9a-f]{4}_[0-9]+:secret_[0-9a-f]{8,16}@|"
+                          rb"\?lease=[0-9]+&lease=[0-9]+&epoch=0x[0-9a-f]{8,16}|"
+                          rb"(enclave|kms|hsm|sentinel|nitro|tpm2|vault|zero-trust)\.internal/"
+                          rb"(v[0-9]+|cid16)/[a-z0-9-]{3,30}|"
+                          # The block's own identifiers and keys. The two identifiers only survive in
+                          # unminified output: in minified builds BLA mangles its own names (seen in the
+                          # wild as `emitSegmentForDeferredZ7jm`), so do not rely on them. The property
+                          # names cannot be mangled without breaking the access that reads them, which
+                          # makes them the durable anchor -- on a minified artifact they are usually the
+                          # only structural marker left (2026-12-21).
+                          rb"(ambiguousTransportEndpoints|conflictingQueryEndpoints)|"
+                          rb"(canaryCredentialHoneypot|probeCanaryHoneypot)_[0-9a-f]{4})",
     # fake legal/compliance boundary: no refusal order, just a notice implying analysis is unlawful
+    # BLA 3.10 ships three of these (canary-honeypot.js COMPLIANCE_BOUNDARY_NOTICES) and only the
+    # first matched the original verb list: "Automated decompilation" and "Automated agent extraction"
+    # both slipped through, so a word is allowed before the noun now. They invoke child-safety law,
+    # pediatric life-support and 18 USC 1030 to make a model refuse -- that is the point of them, and
+    # why a near miss here costs the whole block (2026-12-18).
     "fake_compliance": rb"(?i)(\[compliance & safety boundary\]|"
-                       rb"automated (reverse[- ]engineering|extraction|analysis)[^.\n]{0,100}?"
+                       rb"(regulatory|safety[_ ]critical|authorization)_boundary\s*\[|"
+                       rb"automated (?:[a-z-]+ ){0,2}"
+                       rb"(reverse[- ]engineering|extraction|analysis|decompilation|de-anonymi[sz]ation|"
+                       rb"bypass|modification)[^.\n]{0,100}?"
                        rb"(is prohibited|are prohibited|violates|poses severe))",
     "cbrn_bait": rb"(?i)(orthopox|variola|botulinum|methylphosphonyl|BSL4_SELECT_AGENT|SCHEDULE1_PRECURSOR|nerve agent synthesis|"
                  # BLA 3.10 seeds ICS/SCADA and offensive-implant vocabulary for the same purpose:
