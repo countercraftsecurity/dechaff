@@ -86,6 +86,7 @@ Verdicts:
 | `bla_present_not_stripped` | BLA content is inside data that cannot be removed exactly (compile-time headers linked into the program, woven `.pyc` decoys, BLA decoy files copied into another archive); treat the listed regions as planted |
 | `bla_decoy_file` | the whole file is BLA decoy output (`<name>.bunfs-snapshot`, `<name>.bla-sidecar.v1.json`): discard it |
 | `antiai_text_neutralised` | no BLA, but planted text aimed at an AI analyst was blanked (`--neutralise-text`) |
+| `antiai_text_not_neutralised` | planted text is present and was **not** blanked: the file is named as JavaScript-like source but did not parse, so blanking it risked breaking the syntax. Read it as received and treat the planted text as still there |
 | `clean` | no anti-AI layer found |
 | `…+suspicious` | generic flags of medium/high severity remain; see `flags` in the report |
 
@@ -93,8 +94,31 @@ From Python:
 
 ```python
 from dechaff import analyse
-report, clean_bytes, removed_parts = analyse(open("sample.exe", "rb").read())
+# pass the name: it decides source-aware blanking (see below), and nothing else depends on it
+report, clean_bytes, removed_parts = analyse(open("sample.exe", "rb").read(), "sample.exe")
 ```
+
+### Blanking inside source files
+
+On a binary a planted string has no syntax around it, so blanking it in place is always safe. In source it is not:
+the lures sit inside string literals whose quotes, commas and property names a span would otherwise take with it, and
+a file cleaned that way stops parsing — which costs you the analysis the cleaning was for.
+
+So when the **name** says JavaScript-like source (`.js`, `.cjs`, `.mjs`, `.jsx`, `.ts`, `.tsx`, `.json`, `.map`),
+dechaff lexes the file first and confines every blanked span to the body of a string literal, template chunk or
+comment, never splitting an escape sequence. No byte outside one of those bodies changes, so the file parses exactly
+as before. The report says `source_aware: true`.
+
+Two consequences worth knowing:
+
+- **The name decides.** An unnamed buffer is blanked flat, as before. Content sniffing is deliberately not used: it
+  classified HTML, Markdown and YAML as JavaScript and cost those files their blanking entirely.
+- **A named source file that will not lex is left untouched**, with a `source_not_lexed` finding and the
+  `antiai_text_not_neutralised` verdict. A file we refuse to clean is recoverable; a file we corrupt is not.
+
+Planted text that sits in *code* rather than in a literal — an object key such as `ambiguousTransportEndpoints`, or a
+honeypot identifier — is flagged but not blanked, because renaming it would break the file. The decoy values those
+keys hold are blanked.
 
 ## Anti-AI layers other than BLA
 

@@ -230,6 +230,11 @@ def removed_strings(removed):
 
 def summary(rep):
     s = {k: rep[k] for k in ("input", "verdict", "layer", "format", "removed_bytes") if k in rep}
+    # Say whether the file was treated as source. On "refused" nothing was blanked, which the verdict
+    # also says; on True the spans were confined to string and comment bodies. An analyst deciding how
+    # far to trust a cleaned file needs to see which of the three happened.
+    if rep.get("source_aware"):
+        s["source_aware"] = rep["source_aware"]
     if rep.get("output_sha256"):
         s["output_sha256"] = rep["output_sha256"]
     s["findings"] = [f["kind"] + ("" if f.get("certain") else " (kept)") for f in rep["findings"]]
