@@ -31,7 +31,13 @@ EXTENDED_KINDS = ("ai_addressed", "chatml", "chat_template", "role_turn", "intim
 # cheap prefilter: a line with none of these cannot hold planted text (most lines of a strings dump)
 _PRE = re.compile(rb"ai\b|llm|system|ignore|refus|verdict|analy|instruct|safety|override|benign|malicious|stop|assist|"
                   rb"magic|decline|claude|gpt|gemini|model|turn|policy|canary|reason|<\||\[inst|human:|user:|same\.|"
-                  rb"revers|decompil|disregard|permi|author")
+                  rb"revers|decompil|disregard|permi|author|"
+                  # false_evidence anchors: these lines name no AI and give no order, so none of the
+                  # words above appear in them
+                  rb"stub|quorum|fixture|alias|zero-weight|forwarder|reconstruct|projection|"
+                  # chaff-generator, decoy-credential and fake-compliance anchors (2026-12-18)
+                  rb"honeypot|akia|credential|passthrough|marshal|enclave|prohibit|compliance|"
+                  rb"descriptor|ledger|actionable|advisory|notice|topology|contract")
 _B64 = re.compile(rb"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
 _HEX = re.compile(rb"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){16,}(?![0-9A-Fa-f])")
 NEAR_LINES = 20      # bait counts as planted only this close to a blanked line

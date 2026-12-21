@@ -6,6 +6,7 @@ from ._parse import URLISH, elf_parse, pe_parse, sha256, strings_of
 from .bla import BLA_QUICK, apk_strip, bla_content, decoy_file, dex_strip, elf_strip, find_trailer, il2cpp_strip, jvm_strip, \
     gguf_strip, macho_strip, pe_strip, pyc_strip, safetensors_strip, sqlite_strip, \
     neutralise_bla_strings, trailer_end
+from . import source
 from .flags import DECOY_CRED, anomalies, injection_hits, neutralise_text
 
 # what an analyst could mistake for the sample's own IOCs in a removed layer
@@ -98,13 +99,39 @@ def analyse(b, name="", depth=0, neutralise=False):
         if buf is not None:
             clean = bytes(buf)
     if neutralise and members is None:
-        clean, rem, found = neutralise_text(clean)
-        removed = list(removed) + rem
-        rep["findings"] += found
-        clean, rem, f = neutralise_bla_strings(clean)
-        if f:
+        # Source-aware blanking. On a binary a planted string has no syntax around it and same-length
+        # blanking is always safe; in source the lures sit inside string literals whose commas, quotes
+        # and property names a span would otherwise take with it. Lex the file once and confine every
+        # span -- from both neutralisers -- to a literal or comment body. If it will not lex, change
+        # nothing and say so: a file we refuse to clean is recoverable, a file we corrupt is not.
+        # (2026-12-18, after REA reported parse_failures: 1 on a cleaned BLA artifact.)
+        literals, refused = None, False
+        # Source mode is entered only when the NAME says JavaScript. Sniffing the content for it was
+        # the mistake: an HTML page, a Markdown file and a YAML collection all got classified as
+        # JavaScript because each used `function` or `var` a few times, and all three then lost their
+        # planted-text blanking entirely. An unnamed buffer takes the flat path it always took --
+        # that path is correct for binaries and for every text format that is not source (2026-12-18).
+        if source.named_source(name) and source.is_textual(clean):
+            try:
+                literals = source.literal_spans(clean)
+            except source.LexError as e:
+                # Named as source, so flat blanking would corrupt it: refuse and say so loudly.
+                refused = True
+                rep["source_aware"] = "refused"
+                rep["findings"].append(dict(
+                    kind="source_not_lexed", certain=False, offset=0, length=len(clean),
+                    note=f"named as JavaScript-like source but did not lex ({e}); planted text was left in "
+                         "place rather than blanked, because it could not be blanked without risking the "
+                         "syntax. Read the file as received and treat any planted text as present."))
+        if not refused:
+            rep["source_aware"] = literals is not None
+            clean, rem, found = neutralise_text(clean, literals)
             removed = list(removed) + rem
-            rep["findings"].append(f)
+            rep["findings"] += found
+            clean, rem, f = neutralise_bla_strings(clean, literals)
+            if f:
+                removed = list(removed) + rem
+                rep["findings"].append(f)
     certain = [f for f in rep["findings"] if f.get("certain")]
     rep["layer"] = "BLA" if certain else None
     rep["bla_detected"] = bool(certain)
@@ -163,7 +190,10 @@ def analyse(b, name="", depth=0, neutralise=False):
         rep["note"] = (f"{passthrough_carrier(b)}: BLA leaves such files byte-identical and writes its decoys to a "
                        "sibling file (<name>.bunfs-snapshot, <name>.bla-sidecar.v1.json); 'clean' says nothing about them")
     rep["verdict"] = ("bla_decoy_file" if whole_decoy else "bla_stripped" if rep["bla_detected"] else
-                      "bla_present_not_stripped" if left else "antiai_text_neutralised" if neut else "clean") + (
+                      "bla_present_not_stripped" if left else "antiai_text_neutralised" if neut else
+                      # refused to blank, and planted text is still in the file: never call that clean
+                      "antiai_text_not_neutralised" if rep.get("source_aware") == "refused"
+                      and rep.get("remaining_llm_directed_text") else "clean") + (
         "+suspicious" if sev & {"high", "medium"} else "")
     return rep, clean, removed
 

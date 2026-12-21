@@ -12,6 +12,8 @@ import re
 import struct
 import zlib
 
+from . import source as _source
+
 from .flags import Scanner, _Fast
 from ._parse import GO_MAGIC, _tolerant, align, elf_parse, pe_checksum, pe_parse, region_map, where
 
@@ -973,10 +975,15 @@ BLA_STRING_KINDS = ("native_banner", "other_banner", "canary_labels", "fake_rust
                     "decoy_go_module", "decoy_pdb", "dotnet_slot_names", "fuse_sentinel_spray", "decoy_rtti", "model_shield")
 
 
-def neutralise_bla_strings(b):
+def neutralise_bla_strings(b, literals=None):
     """Blank BLA's decoy strings that are linked into a program (compile-time headers, .bla_shield, decoy blocks copied
     into native libraries): each whole string up to 512 bytes, else just the matched text. Same length, nothing moves.
-    Returns (bytes, removed parts, finding or None)."""
+    Returns (bytes, removed parts, finding or None).
+
+    `literals`: JS literal/comment bodies from dechaff.source. When given, every span is clipped into
+    one of them first. The printable-run expansion above is the same hazard as the one in
+    planted_text_spans -- in source it runs straight through quotes, commas and property names
+    (2026-12-18)."""
     if b[:3] == b"dex" or b[2:4] == b"\r\n" or b[:4] == b"PK\x03\x04":
         return b, [], None
     out, spans = bytearray(b), []
@@ -994,6 +1001,8 @@ def neutralise_bla_strings(b):
             if z - a > 512 or (a > 0 and 0x20 <= b[a - 1] < 0x7f) or (z < len(b) and 0x20 <= b[z] < 0x7f):
                 a, z = m.start(), m.end()
             spans.append((a, z, k))
+    if literals is not None:
+        spans = _source.confine(spans, literals)
     if not spans:
         return b, [], None
     spans.sort()
