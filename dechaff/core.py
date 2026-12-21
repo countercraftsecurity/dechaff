@@ -6,7 +6,7 @@ from ._parse import URLISH, elf_parse, pe_parse, sha256, strings_of
 from .bla import BLA_QUICK, apk_strip, bla_content, decoy_file, dex_strip, elf_strip, find_trailer, il2cpp_strip, jvm_strip, \
     gguf_strip, macho_strip, pe_strip, pyc_strip, safetensors_strip, sqlite_strip, \
     neutralise_bla_strings, trailer_end
-from . import source
+from . import deadcode, source
 from .flags import DECOY_CRED, anomalies, injection_hits, neutralise_text
 
 # what an analyst could mistake for the sample's own IOCs in a removed layer
@@ -132,6 +132,13 @@ def analyse(b, name="", depth=0, neutralise=False):
             if f:
                 removed = list(removed) + rem
                 rep["findings"].append(f)
+            # Unreachable bodies behind an always-false guard: BLA's exhaustion shields. Only in
+            # source mode, because this needs the lexer to find the function and block boundaries,
+            # and only where the predicate is provably false for every input. See deadcode.py.
+            if literals is not None:
+                clean, rem, found = deadcode.neutralise_dead_guards(clean, literals)
+                removed = list(removed) + rem
+                rep["findings"] += found
     certain = [f for f in rep["findings"] if f.get("certain")]
     rep["layer"] = "BLA" if certain else None
     rep["bla_detected"] = bool(certain)
@@ -183,7 +190,13 @@ def analyse(b, name="", depth=0, neutralise=False):
     sev = {f["severity"] for f in rep["flags"]}
     neut = [f for f in rep["findings"] if f["kind"] == "llm_text_neutralised"]
     rep["llm_text_neutralised"] = len(neut)
-    if neut and not rep["layer"]:
+    # Blanked unreachable guard bodies are reported on their own. They are not counted as proof the
+    # file is BLA (the findings carry certain=False): the shape is BLA's, but an always-false guard
+    # is a general obfuscation idea and another tool could emit one. What we assert is only what we
+    # verified -- the region could not execute, and it is now blank.
+    dead = [f for f in rep["findings"] if f["kind"] == "unreachable_guard_body"]
+    rep["dead_guard_bodies"] = len(dead)
+    if (neut or dead) and not rep["layer"]:
         rep["layer"] = "anti-AI text"
     whole_decoy = rep["format"] == "bla decoy file"
     if not rep["layer"] and passthrough_carrier(b):
@@ -191,6 +204,7 @@ def analyse(b, name="", depth=0, neutralise=False):
                        "sibling file (<name>.bunfs-snapshot, <name>.bla-sidecar.v1.json); 'clean' says nothing about them")
     rep["verdict"] = ("bla_decoy_file" if whole_decoy else "bla_stripped" if rep["bla_detected"] else
                       "bla_present_not_stripped" if left else "antiai_text_neutralised" if neut else
+                      "antiai_code_neutralised" if dead else
                       # refused to blank, and planted text is still in the file: never call that clean
                       "antiai_text_not_neutralised" if rep.get("source_aware") == "refused"
                       and rep.get("remaining_llm_directed_text") else "clean") + (

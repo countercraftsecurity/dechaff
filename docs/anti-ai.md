@@ -120,6 +120,29 @@ exfiltrate") or security guides quoting injection examples get those strings bla
 handles (regex literals like `(?s)<system-reminder>.*?</system-reminder>`, identifiers, a bare tag ending a string) are
 not blanked.
 
+## Blanking unreachable code (BLA's exhaustion shields)
+
+Three BLA emitters — `exhaustion/obligation-flooder.js`, `exhaustion/callgraph-labyrinth.js` and
+`javascript/ast-shield.js` — hide their payload behind an opaque predicate rather than behind obfuscation: an
+expression that is false for every input, so the body never executes while a static analyser must explore it anyway.
+The bodies hold decoy sinks (`process.dlopen`, `contextBridge.exposeInMainWorld`,
+`protocol.registerSchemesAsPrivileged`, `navigator.serviceWorker.register`) that read as capabilities of the program
+and are not.
+
+In source mode dechaff parses the guard and evaluates it over a wide sample of JavaScript values, blanking the region
+only when it is false for every one. Three shapes: a function tail after an early return, the dead arm of a ternary,
+and `if (false) { … }`. Sizes are preserved, the file still parses, the verdict is `antiai_code_neutralised`, and each
+region is an `unreachable_guard_body` finding with `certain: false`.
+
+The predicate is parsed, not matched as text: the same expression ships fully parenthesised in one build and
+reprinted as `(_u | _u - 1 >>> 0) >>> 0 < …` in another once a formatter has been over it. And sampling is what keeps
+it honest — `(n * (n + 1) & 1) === 1` looks unsatisfiable, but the guard takes a raw parameter and
+`(1.5 * 2.5 & 1) === 1` is true in JavaScript, since `ToInt32(3.75)` is 3. That family is refused.
+
+What this does not do: it removes the guarded region, not the functions that region called, so on a BLA-hardened
+artifact it does not restore an analyser's coverage — measured against REA, every semantic family stayed at zero
+retained relations. The value is that the program stops being credited with capabilities it does not have.
+
 ## How to treat flagged content
 
 - A string from a flagged region, or from the overlay, is the program's own only if code references it (an xref, a

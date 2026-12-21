@@ -15,6 +15,8 @@ The lexer is deliberately strict. Anything it cannot account for raises LexError
 leaves the file alone rather than guessing -- a file we refuse to clean is recoverable, a file we
 corrupt is not. Nothing here executes the source; it is read as bytes.
 """
+import bisect
+import re
 
 
 class LexError(Exception):
@@ -243,3 +245,109 @@ def confine(spans, literals):
                 continue
             out.append((na, nz) + tuple(sp[2:]))
     return out
+
+
+
+def in_literal(literals, off):
+    """True when `off` falls inside a string, template or comment body."""
+    i = bisect.bisect_right([a for a, _z, _c in literals], off) - 1
+    return i >= 0 and off < literals[i][1]
+
+
+class _CodeWalk:
+    """Walks offsets forward, skipping literal and comment bodies in one pass.
+
+    `literals` is sorted and every caller here advances monotonically, so keeping an index into it
+    costs nothing; looking each offset up instead turned brace matching into O(n^2) on files that are
+    megabytes of one line, which is exactly the shape BLA produces."""
+
+    __slots__ = ("lits", "i")
+
+    def __init__(self, literals):
+        self.lits, self.i = literals, 0
+
+    def skip(self, j):
+        """`j`, or the end of the literal body it falls inside."""
+        while self.i < len(self.lits) and self.lits[self.i][1] <= j:
+            self.i += 1
+        if self.i < len(self.lits) and self.lits[self.i][0] <= j < self.lits[self.i][1]:
+            return self.lits[self.i][1]
+        return j
+
+
+def match_brace(b, i, literals):
+    """Index of the `}` closing the `{` at `i`, or -1.
+
+    Braces inside a literal body do not count. Template literals are the trap: `${...}` braces are
+    code while the text around them is a body, so counting raw braces gets the nesting wrong. The
+    walk skips each body whole, which keeps `${}` nesting right because the lexer already excluded
+    the substitution from the body it reported."""
+    if b[i:i + 1] != b"{":
+        return -1
+    w, depth, n, j = _CodeWalk(literals), 0, len(b), i
+    while j < n:
+        k = w.skip(j)
+        if k != j:
+            j = k
+            continue
+        c = b[j]
+        if c == 0x7b:
+            depth += 1
+        elif c == 0x7d:
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    return -1
+
+
+def statement_end(b, i, literals):
+    """Index just past the `;` ending the statement that starts at `i`, or -1.
+
+    Only a `;` at nesting depth zero ends it, so the two in `for (a; b; c)` and anything inside an
+    object literal or call do not end it early."""
+    w, depth, n, j = _CodeWalk(literals), 0, len(b), i
+    while j < n:
+        k = w.skip(j)
+        if k != j:
+            j = k
+            continue
+        c = b[j]
+        if c in b"([{":
+            depth += 1
+        elif c in b")]}":
+            if depth == 0:
+                return -1
+            depth -= 1
+        elif c == 0x3b and depth == 0:
+            return j + 1
+        j += 1
+    return -1
+
+
+_FN_HEAD = re.compile(rb"\bfunction\b[^{};()]{0,80}\([^{};]{0,160}$")
+
+
+def enclosing_function(b, off, literals):
+    """(open brace, close brace) of the innermost `{...}` around `off` whose head reads as a
+    function, else None.
+
+    Only the `function` keyword counts; see `_FN_HEAD`. An arrow or method body is not matched, so a
+    caller that works on function bodies simply does nothing there rather than guessing."""
+    w, opens, n, j = _CodeWalk(literals), [], len(b), 0
+    while j < n and j <= off:
+        k = w.skip(j)
+        if k != j:
+            j = k
+            continue
+        c = b[j]
+        if c == 0x7b:
+            opens.append(j)
+        elif c == 0x7d and opens:
+            opens.pop()
+        j += 1
+    for i in reversed(opens):
+        z = match_brace(b, i, literals)
+        if z >= off and _FN_HEAD.search(b[max(0, i - 220):i]):
+            return i, z
+    return None

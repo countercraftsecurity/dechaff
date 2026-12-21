@@ -87,6 +87,7 @@ Verdicts:
 | `bla_decoy_file` | the whole file is BLA decoy output (`<name>.bunfs-snapshot`, `<name>.bla-sidecar.v1.json`): discard it |
 | `antiai_text_neutralised` | no BLA, but planted text aimed at an AI analyst was blanked (`--neutralise-text`) |
 | `antiai_text_not_neutralised` | planted text is present and was **not** blanked: the file is named as JavaScript-like source but did not parse, so blanking it risked breaking the syntax. Read it as received and treat the planted text as still there |
+| `antiai_code_neutralised` | no BLA, and no planted text to blank, but unreachable code behind an always-false guard was blanked (BLA's exhaustion shields). See below |
 | `clean` | no anti-AI layer found |
 | `…+suspicious` | generic flags of medium/high severity remain; see `flags` in the report |
 
@@ -115,6 +116,28 @@ Two consequences worth knowing:
   classified HTML, Markdown and YAML as JavaScript and cost those files their blanking entirely.
 - **A named source file that will not lex is left untouched**, with a `source_not_lexed` finding and the
   `antiai_text_not_neutralised` verdict. A file we refuse to clean is recoverable; a file we corrupt is not.
+
+### Unreachable code behind an always-false guard
+
+BLA's exhaustion shields do not obfuscate their payload; they put it behind an opaque predicate — an expression that
+is false for every input — so the code never runs while a static analyser still has to explore it. The decoys inside
+are things like `process.dlopen`, privileged protocol registration and IPC handlers: capabilities the program does
+not have, which an analyst or an AI reading the file will otherwise write down as if it did.
+
+In source mode dechaff parses the guard expression and evaluates it over a wide sample of JavaScript values. A region
+is blanked **only** when the predicate is false for every one of them. Three shapes are handled: the tail of a
+function after an early return, the dead arm of a ternary, and a plain `if (false) { … }` block. Sizes are preserved
+and the file still parses. The verdict is `antiai_code_neutralised` and each region is reported as an
+`unreachable_guard_body` finding with `certain: false`.
+
+The sampling matters more than it looks. `(n * (n + 1) & 1) === 1` reads as unsatisfiable — consecutive integers
+multiply to an even number — and that holds for integers, but the guard takes a raw parameter, and in JavaScript
+`(1.5 * 2.5 & 1) === 1` is **true**, because `ToInt32(3.75)` is 3. dechaff finds that counterexample and refuses the
+expression. Guards it cannot disprove are left exactly as received.
+
+Two limits to be clear about. Only the guarded region goes: functions that the dead code *called* stay in the file,
+so this does not restore an analyser's coverage on a hardened artifact — measured against REA it changed nothing. And
+the corpus regression does not exercise this pass at all, because no corpus file carries a source filename.
 
 Planted text that sits in *code* rather than in a literal — an object key such as `ambiguousTransportEndpoints`, or a
 honeypot identifier — is flagged but not blanked, because renaming it would break the file. The decoy values those
