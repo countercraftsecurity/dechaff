@@ -71,6 +71,61 @@ def pe_with_slack_plant():
     return orig, bytes(b)
 
 
+def pe_sections(extras, overlay=b""):
+    """pe() with several appended sections instead of one. Needed for the double-.enclave shape: BLA
+    appends a section per hardening pass, and a binary run through it twice carries two."""
+    secs = [(b".text", 0x100, 0x1000, 0x200, 0x200, 0x60000020)]
+    raw = [bytes((i * 7 + 1) % 251 + 1 for i in range(0x100)) + bytes(0x100)]
+    rp, va = 0x400, 0x2000
+    for name, flags, payload in extras:
+        rs = (len(payload) + 0x1ff) // 0x200 * 0x200
+        secs.append((name, len(payload), va, rs, rp, flags))
+        raw.append(payload + bytes(rs - len(payload)))
+        rp += rs
+        va += (len(payload) + 0xfff) // 0x1000 * 0x1000
+    h = bytearray(0x200)
+    h[0:2] = b"MZ"
+    struct.pack_into("<I", h, 0x3c, 0x40)
+    h[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", h, 0x44, 0x8664, len(secs), 0, 0, 0, 0xF0, 0x22)
+    opt = 0x58
+    struct.pack_into("<H", h, opt, 0x20b)
+    struct.pack_into("<I", h, opt + 16, 0x1000)
+    struct.pack_into("<II", h, opt + 32, 0x1000, 0x200)
+    struct.pack_into("<I", h, opt + 56, va)
+    struct.pack_into("<I", h, opt + 60, 0x200)
+    struct.pack_into("<I", h, opt + 108, 16)
+    st = opt + 0xF0
+    for i, (n, vs, v, rs, ptr, fl) in enumerate(secs):
+        o = st + 40 * i
+        h[o:o + 8] = n.ljust(8, b"\0")
+        struct.pack_into("<IIII", h, o + 8, vs, v, rs, ptr)
+        struct.pack_into("<I", h, o + 36, fl)
+    return bytes(h) + b"".join(raw) + overlay
+
+
+ENCLAVE_PAYLOAD = None     # set below, once island() can be called
+
+
+def enclave_payload():
+    return island() * 4 + b"RSDS" + bytes(20) + b"C:\\build\\enclave_quorum_1a2b.pdb\0"
+
+
+def enclave_tail():
+    return bla.TRAILERS_341[0] + b"0123abcd" * 4 + b"/library/core/src/enclave_guard.rs\0" + chaff()
+
+
+def pe_with_enclave_sections(n=2, trailing_benign=False):
+    """n BLA .enclave sections in a row, as a binary hardened n times carries them.
+    trailing_benign adds a final .enclave that is NOT BLA's, which must block removal of the rest
+    (removal is a truncation, so only a provable suffix can go)."""
+    orig = pe_sections([])
+    extras = [(b".enclave", 0x40000060, enclave_payload()) for _ in range(n)]
+    if trailing_benign:
+        extras.append((b".enclave", 0x40000060, b"\x11" * 0x300))
+    return orig, pe_sections(extras) + enclave_tail()
+
+
 def pe_with_enclave_section():
     orig = pe()
     payload = island() * 4 + b"RSDS" + bytes(20) + b"C:\\build\\enclave_quorum_1a2b.pdb\0" + b".?AVEnclaveRing0Transport@@\0"

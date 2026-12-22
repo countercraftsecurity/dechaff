@@ -118,30 +118,69 @@ def pe_strip(b, rep):
     raw_end = max([s["rawptr"] + s["rawsize"] for s in secs if s["rawptr"] and s["rawsize"]] + [0])
     removed = []
 
-    # 1. appended .enclave section: must be the last header, exact BLA flags, raw data = BLA decoy payload,
-    #    and nothing in the image (entry point, data directories) may point into it.
-    enc = secs[-1] if secs else None
-    enc_payload = None
-    if enc and enc["name"] == ".enclave" and enc["flags"] in (0x40000060, 0x60000020):
-        body = b[enc["rawptr"]:enc["rawptr"] + enc["vsize"]]
-        refs = [i for i, (rva, sz) in enumerate(pe["dds"]) if sz and enc["va"] <= rva < enc["va"] + max(enc["vsize"], enc["rawsize"])]
-        entry_in = enc["va"] <= pe["entry"] < enc["va"] + max(enc["vsize"], enc["rawsize"])
+    # 1. appended .enclave sections: exact BLA flags, raw data = BLA decoy payload, and nothing in the
+    #    image (entry point, data directories) may point into one.
+    #
+    #    There can be more than one. BLA appends a section per hardening pass, and a binary run through
+    #    it twice carries two (seen 2026-12-22 on a signed commercial product:
+    #    .text .rdata .data .pdata .fptable .reloc .enclave .enclave). Looking only at secs[-1], as this
+    #    did, removed the last and left the other in place while still reporting the layer stripped --
+    #    a false all-clear, which is worse than not detecting it.
+    #
+    #    Removal is a truncation, so only a SUFFIX of the trailing run can go: walk back from the end and
+    #    stop at the first section that is not provably BLA's. Anything left is reported, never dropped
+    #    silently.
+    def _enclave_verdict(s):
+        body = b[s["rawptr"]:s["rawptr"] + s["vsize"]]
+        refs = [i for i, (rva, sz) in enumerate(pe["dds"])
+                if sz and s["va"] <= rva < s["va"] + max(s["vsize"], s["rawsize"])]
+        entry_in = s["va"] <= pe["entry"] < s["va"] + max(s["vsize"], s["rawsize"])
         islands = is_island_block(body)
         # RSDS is missing when BLA's payload is short (seen in the wild: 16 islands, 0x6bf bytes, no RSDS); then
         # BLA's own EOF trailer is the second proof
-        if islands and (b"RSDS" in body or (islands >= 4 and find_trailer(b, enc["rawptr"]) >= 0)) and not refs and not entry_in:
-            # (3.4.3+ also carries the old trailer content, "\0.dep-v0\0/rustc/00000000...", inside the section)
-            enc_payload = body
-            rep["findings"].append(dict(kind="pe_enclave_section", certain=True, rawptr=enc["rawptr"],
-                                        rawsize=enc["rawsize"], va=enc["va"], decoy_islands=islands))
-        else:
-            rep["findings"].append(dict(kind="pe_enclave_section", certain=False, kept=True,
-                                        why=f"islands={islands} rsds={b'RSDS' in body} dd_refs={refs} entry_in={entry_in}"))
+        ok = (bool(islands) and (b"RSDS" in body or (islands >= 4 and find_trailer(b, s["rawptr"]) >= 0))
+              and not refs and not entry_in)
+        return ok, body, dict(islands=islands, rsds=b"RSDS" in body, dd_refs=refs, entry_in=entry_in)
+
+    trailing = []
+    i = len(secs) - 1
+    while i >= 0 and secs[i]["name"] == ".enclave" and secs[i]["flags"] in (0x40000060, 0x60000020):
+        trailing.append(secs[i])
+        i -= 1
+    trailing.reverse()                                  # file order
+
+    enc_list = []                                       # the removable suffix, file order
+    for s in reversed(trailing):
+        ok, body, _why = _enclave_verdict(s)
+        if not ok:
+            break
+        enc_list.append((s, body))
+    enc_list.reverse()
+
+    for s in trailing[:len(trailing) - len(enc_list)]:
+        _ok, _body, why = _enclave_verdict(s)
+        # decoy_islands is the evidence that this really is BLA's section and not a program's own
+        # .enclave: only then does core.py count it as BLA content left in the file. RSDS alone is not
+        # enough -- it is an ordinary PDB marker. The common real case is islands>0 with a data
+        # directory pointing into the section (Authenticode), which we must not truncate away.
+        rep["findings"].append(dict(kind="pe_enclave_section", certain=False, kept=True, rawptr=s["rawptr"],
+                                    va=s["va"], rawsize=s["rawsize"], decoy_islands=why["islands"],
+                                    why=f"islands={why['islands']} rsds={why['rsds']} "
+                                        f"dd_refs={why['dd_refs']} entry_in={why['entry_in']}"))
+    for s, body in enc_list:
+        # (3.4.3+ also carries the old trailer content, "\0.dep-v0\0/rustc/00000000...", inside the section)
+        rep["findings"].append(dict(kind="pe_enclave_section", certain=True, rawptr=s["rawptr"],
+                                    rawsize=s["rawsize"], va=s["va"], decoy_islands=is_island_block(body)))
+
+    enc = enc_list[0][0] if enc_list else None          # first removable: where the file is truncated
+    enc_last = enc_list[-1][0] if enc_list else None    # last removable: where the trailer search starts
+    enc_payloads = [body for _s, body in enc_list]
+    enc_payload = enc_payloads[-1] if enc_payloads else None
 
     # 2. slack planting: bytes past VirtualSize inside a section's raw data that are BLA decoy code.
     #    BLA only plants into slack that was all-zero, so zeroing it again restores the original exactly.
     for s in secs:
-        if enc_payload is not None and s is enc:
+        if any(s is e for e, _ in enc_list):
             continue
         if not (s["rawptr"] and s["vsize"] and s["vsize"] + 64 <= s["rawsize"]):
             continue
@@ -150,7 +189,7 @@ def pe_strip(b, rep):
         if not slack.strip(b"\0"):
             continue
         n = len(slack.rstrip(b"\0"))
-        same_as_enclave = enc_payload is not None and enc_payload[:n] == slack[:n]
+        same_as_enclave = any(p[:n] == slack[:n] for p in enc_payloads)
         islands = is_island_block(slack)
         if same_as_enclave or islands >= 1:
             removed.append(("pe_slack:" + s["name"], slack[:n]))
@@ -164,26 +203,32 @@ def pe_strip(b, rep):
 
     # 3. trailer: BLA appends it at the old EOF, i.e. right after the .enclave raw data or after the
     #    original file (which may carry its own overlay, kept)
-    t = find_trailer(b, raw_end if enc_payload is None else enc["rawptr"] + enc["rawsize"])
+    enc_end = (enc_last["rawptr"] + enc_last["rawsize"]) if enc_list else raw_end
+    t = find_trailer(b, enc_end)
     cut = len(b)
-    if t >= 0 and t >= (enc["rawptr"] + enc["rawsize"] if enc_payload is not None else raw_end):
+    if t >= 0 and t >= enc_end:
         removed.append(("trailer", b[t:]))
         cut = t
         rep["findings"].append(dict(kind="trailer", certain=True, offset=t, length=len(b) - t))
-    if enc_payload is not None:
-        if cut != enc["rawptr"] + enc["rawsize"]:
+    if enc_list:
+        rest = [s for s in secs if not any(s is e for e, _ in enc_list)]
+        if cut != enc_end:
             rep["findings"].append(dict(kind="note", note="data between .enclave and the trailer: .enclave removal skipped"))
+        elif not rest:
+            rep["findings"].append(dict(kind="note", note="every section is .enclave: removal skipped"))
         else:
-            removed.append(("pe_enclave_section", b[enc["rawptr"]:enc["rawptr"] + enc["rawsize"]]))
-            rest = secs[:-1]
+            for s, _body in enc_list:
+                removed.append(("pe_enclave_section", b[s["rawptr"]:s["rawptr"] + s["rawsize"]]))
             prev_end = max([s["rawptr"] + s["rawsize"] for s in rest if s["rawptr"] and s["rawsize"]] + [0])
             # BLA pads the old EOF up to FileAlignment before the section: the old EOF was prev_end
             cut = prev_end if not b[prev_end:enc["rawptr"]].strip(b"\0") else enc["rawptr"]
-            out[enc["hdr"]:enc["hdr"] + 40] = bytes(40)
-            struct.pack_into("<H", out, pe["lfanew"] + 6, pe["nsec"] - 1)
+            for s, _body in enc_list:
+                out[s["hdr"]:s["hdr"] + 40] = bytes(40)
+            struct.pack_into("<H", out, pe["lfanew"] + 6, pe["nsec"] - len(enc_list))
             soi = align(max(s["va"] + s["vsize"] for s in rest), pe["salign"])
             struct.pack_into("<I", out, pe["opt"] + 56, soi)
-            rep["pe_header_restored"] = dict(nsections=[pe["nsec"], pe["nsec"] - 1],
+            rep["pe_header_restored"] = dict(nsections=[pe["nsec"], pe["nsec"] - len(enc_list)],
+                                             sections_removed=len(enc_list),
                                              size_of_image=[pe["sizeofimage"], soi],
                                              checksum=pe["checksum"],
                                              checksum_note="BLA sets CheckSum to 0 when it adds .enclave; the "

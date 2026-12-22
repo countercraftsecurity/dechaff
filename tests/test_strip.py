@@ -31,6 +31,62 @@ class ExactRestore(unittest.TestCase):
         rep = self.check(B.pe_with_enclave_section())
         self.assertIn("pe_enclave_section", [f["kind"] for f in rep["findings"] if f.get("certain")])
 
+    def test_pe_two_enclave_sections_both_go(self):
+        """A binary hardened twice carries two .enclave sections. Removing only the last (which is what
+        looking at secs[-1] does) left half the decoy payload in a file reported as stripped -- found
+        2026-12-22 on a signed commercial product whose sections ended .reloc .enclave .enclave."""
+        rep = self.check(B.pe_with_enclave_sections(2))
+        gone = [f for f in rep["findings"] if f["kind"] == "pe_enclave_section" and f.get("certain")]
+        self.assertEqual(len(gone), 2)
+        self.assertEqual(rep["pe_header_restored"]["sections_removed"], 2)
+
+    def test_pe_three_enclave_sections_all_go(self):
+        rep = self.check(B.pe_with_enclave_sections(3))
+        self.assertEqual(rep["pe_header_restored"]["sections_removed"], 3)
+
+    def test_a_trailing_enclave_we_cannot_prove_blocks_removal_and_is_reported(self):
+        """Removal is a truncation, so a section we cannot prove is BLA's stops everything behind it
+        from going. The file must then NOT read as fully cleaned: the kept sections are listed as
+        remaining BLA content and raise the high-severity flag."""
+        _orig, bad = B.pe_with_enclave_sections(1, trailing_benign=True)
+        rep, clean, removed = analyse(bad)
+        self.assertFalse([f for f in rep["findings"]
+                          if f["kind"] == "pe_enclave_section" and f.get("certain")])
+        # Both sections are reported as kept findings...
+        kept_findings = [f for f in rep["findings"] if f["kind"] == "pe_enclave_section" and f.get("kept")]
+        self.assertEqual(len(kept_findings), 2)
+        # ...but only the one carrying BLA's decoy code counts as BLA content left in the file. The
+        # benign section is somebody else's and must not be flagged as BLA.
+        kept = [x for x in rep["bla_content_remaining"] if x["kind"] == "pe_enclave_section_kept"]
+        self.assertEqual(len(kept), 1)
+        self.assertIn("bla_content_not_removed", [f["kind"] for f in rep["flags"]])
+        self.assertTrue(rep["verdict"].endswith("+suspicious"), rep["verdict"])
+
+    def test_an_enclave_section_with_no_decoy_code_is_not_called_bla(self):
+        """A PE with a section named .enclave that holds no decoy islands is not BLA's -- SGX uses the
+        name, and so can a vendor. Flagging it would be a false positive on a file we have no business
+        touching, so it must come back clean and byte-identical."""
+        benign = B.pe_sections([(b".enclave", 0x40000060, b"\x11" * 0x300)])
+        rep, clean, removed = analyse(benign, "vendor.exe")
+        self.assertEqual(clean, benign)
+        self.assertFalse(removed)
+        self.assertEqual(rep["verdict"], "clean")
+        self.assertFalse([x for x in rep["bla_content_remaining"]
+                          if x["kind"] == "pe_enclave_section_kept"])
+
+    def test_a_benign_enclave_before_blas_does_not_stop_blas_going(self):
+        """The other order: the provable suffix is still removable, and the benign one stays put."""
+        _orig, bad = B.pe_with_enclave_sections(0, trailing_benign=False)
+        extras = [(b".enclave", 0x40000060, b"\x11" * 0x300),
+                  (b".enclave", 0x40000060, B.enclave_payload())]
+        bad = B.pe_sections(extras) + B.enclave_tail()
+        rep, clean, removed = analyse(bad)
+        self.assertEqual(len([f for f in rep["findings"]
+                              if f["kind"] == "pe_enclave_section" and f.get("certain")]), 1)
+        self.assertEqual(rep["pe_header_restored"]["sections_removed"], 1)
+        self.assertNotIn(B.island(), clean[0x600:])   # BLA's payload is gone
+        self.assertIn(b"\x11" * 0x100, clean)          # the other section is untouched
+
     def test_elf_341_trailer(self):
         self.check(B.elf_with_trailer())
 

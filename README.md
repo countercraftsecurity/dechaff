@@ -135,9 +135,9 @@ multiply to an even number — and that holds for integers, but the guard takes 
 `(1.5 * 2.5 & 1) === 1` is **true**, because `ToInt32(3.75)` is 3. dechaff finds that counterexample and refuses the
 expression. Guards it cannot disprove are left exactly as received.
 
-Two limits to be clear about. Only the guarded region goes: functions that the dead code *called* stay in the file,
-so this does not restore an analyser's coverage on a hardened artifact — measured against REA it changed nothing. And
-the corpus regression does not exercise this pass at all, because no corpus file carries a source filename.
+One limit to be clear about: only the guarded region goes. Functions that the dead code *called* stay in the file, so
+this does not restore an analyser's coverage on a hardened artifact — measured against REA it changed nothing. What it
+removes is the false capability, not the cost of reading the file.
 
 Planted text that sits in *code* rather than in a literal — an object key such as `ambiguousTransportEndpoints`, or a
 honeypot identifier — is flagged but not blanked, because renaming it would break the file. The decoy values those
@@ -155,7 +155,7 @@ with `--neutralise-text`, and `anti_ai.yar` hunts the kits. The kits, flag kinds
 
 | Format | BLA layer | dechaff |
 |---|---|---|
-| PE (x64, x86, ARM64) | `.enclave` section of decoy code + RTTI + fake PDB; decoy code planted in zero section slack; EOF trailer | removed, exact (CheckSum reported) |
+| PE (x64, x86, ARM64) | one **or more** `.enclave` sections of decoy code + RTTI + fake PDB (one per hardening pass); decoy code planted in zero section slack; EOF trailer | removed, exact (CheckSum reported). A trailing `.enclave` that cannot be proved BLA's blocks removal of the sections before it — those are reported as `pe_enclave_section_kept`, never dropped silently |
 | Mach-O (thin and fat) | EOF trailer (unsigned files; signed ones are left unchanged and get a decoy sidecar file) | removed, exact; trailer signed over afterwards: zeroed in place |
 | embedded programs | a BLA'd PE/ELF stored length-prefixed inside another file (.NET resources) | stripped in place, slot zero-filled; `--extract-embedded` |
 | ELF (64- and 32-bit) | EOF trailer; `.so`/static-pie: new mapped `.enclave` segment with relocated header tables | removed, headers restored, exact |

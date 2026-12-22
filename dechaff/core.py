@@ -179,6 +179,15 @@ def analyse(b, name="", depth=0, neutralise=False):
     for f in rep["findings"]:
         if f.get("kind") == "nested_bla_decoy_members":
             left.append(dict(kind="nested_bla_decoy_members", count=f["count"], where=f["members"][:5], first_offset=0))
+        # A .enclave section we recognised but could not prove safe to remove is BLA content still in the
+        # file. Without this the verdict could read bla_stripped while a whole decoy section was left in
+        # place -- "we removed the layer" when half of it is still there. Reported, so the caller knows.
+        # ...but only when the section actually holds BLA's decoy code. A section merely named
+        # .enclave with no decoy islands is somebody else's (SGX, a vendor's own naming), and calling
+        # that "BLA content" would be a false positive on a file we have no business flagging.
+        if f.get("kind") == "pe_enclave_section" and f.get("kept") and f.get("decoy_islands"):
+            left.append(dict(kind="pe_enclave_section_kept", count=f["decoy_islands"],
+                             where=[f".enclave@{f['rawptr']:#x}"], first_offset=f["rawptr"]))
     rep["bla_content_remaining"] = left
     if left:
         rep["layer"] = "BLA"
