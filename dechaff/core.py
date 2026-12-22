@@ -2,8 +2,8 @@
 import re
 
 from . import __version__
-from ._parse import URLISH, elf_parse, pe_parse, sha256, strings_of
-from .bla import BLA_QUICK, apk_strip, bla_content, decoy_file, dex_strip, elf_strip, find_trailer, il2cpp_strip, jvm_strip, \
+from ._parse import URLISH, elf_parse, pe_parse, region_map, sha256, strings_of, where
+from .bla import BLA_QUICK, apk_strip, bla_content, decoy_file, decoy_islands_left, dex_strip, elf_strip, find_trailer, il2cpp_strip, jvm_strip, \
     gguf_strip, macho_strip, pe_strip, pyc_strip, safetensors_strip, sqlite_strip, \
     neutralise_bla_strings, trailer_end
 from . import deadcode, source
@@ -188,6 +188,22 @@ def analyse(b, name="", depth=0, neutralise=False):
         if f.get("kind") == "pe_enclave_section" and f.get("kept") and f.get("decoy_islands"):
             left.append(dict(kind="pe_enclave_section_kept", count=f["decoy_islands"],
                              where=[f".enclave@{f['rawptr']:#x}"], first_offset=f["rawptr"]))
+    # Decoy code left anywhere else. The section walk above only reaches BLA's own trailing .enclave
+    # sections; islands in a .enclave that is not last, in a section the certificate table points
+    # into, or inside a packed section all survive it -- silently, in files reported bla_stripped,
+    # until this scan. Keeping them can be correct; not saying so never is. Ranges already reported
+    # as a kept .enclave are skipped so one leftover is not listed twice.
+    said = [(f["rawptr"], f["rawptr"] + f.get("rawsize", 0)) for f in rep["findings"]
+            if f.get("kind") == "pe_enclave_section" and f.get("kept") and f.get("decoy_islands")]
+    for n, data in (members if members is not None else [("", clean)]):
+        regs, ov, _ = region_map(data)
+        runs = [(o, c) for o, c in decoy_islands_left(data)
+                if not any(a <= o < b_ for a, b_ in said)]
+        if runs:
+            left.append(dict(kind="bla_decoy_code_kept", count=sum(c for _o, c in runs),
+                             where=[(n + ":" if n else "") + w
+                                    for w in sorted({where(o, regs, ov) for o, _c in runs})],
+                             first_offset=runs[0][0]))
     rep["bla_content_remaining"] = left
     if left:
         rep["layer"] = "BLA"

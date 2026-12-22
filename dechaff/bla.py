@@ -97,15 +97,26 @@ ISLAND_SIGS = (
 )
 
 
-def is_island_block(b):
-    """Number of consecutive BLA decoy code islands at the start of b (any generation/architecture), else 0."""
-    best = 0
+def island_run(b):
+    """(count, stride) of the consecutive BLA decoy islands at the start of b, else (0, 0).
+
+    The stride matters to a caller walking a file: two generations share the same opening bytes
+    (<= 3.4.2 PE x64 and 3.4.3+ x64 both begin with ISLAND), so the length of a run can only be
+    known from the generation that actually matched it. Counting without it double-counts.
+    """
+    best = (0, 0)
     for stride, parts in ISLAND_SIGS:
         n = 0
         while len(b) >= (n + 1) * stride and all(b[n * stride + o:n * stride + o + len(x)] == x for o, x in parts):
             n += 1
-        best = max(best, n)
+        if n > best[0]:
+            best = (n, stride)
     return best
+
+
+def is_island_block(b):
+    """Number of consecutive BLA decoy code islands at the start of b (any generation/architecture), else 0."""
+    return island_run(b)[0]
 
 
 @_tolerant
@@ -567,6 +578,37 @@ def _macho_sig(b):
 # cheap pre-check for "is there any BLA content in here" (embedded payload search)
 BLA_QUICK = re.compile(rb"\.enclave\x00|\[BLA-|BLA_DOTNET_CLR_SHIELD_V1|enclave_pinvoke_unseal_ring0_slot_|"
                        rb"_ZTS31EnclaveRing0AttestationVerifier|/library/core/src/enclave(_guard)?\.rs")
+
+
+def decoy_islands_left(b):
+    """Every BLA decoy island still in b, as [(offset, count)] -- any generation or architecture.
+
+    The PE strip removes decoy code by truncating sections it can PROVE are BLA's, which reaches
+    only its own trailing .enclave sections. Decoy code anywhere else survives: in a .enclave that
+    is not last in the section table, in a section the certificate table points into (truncating
+    that breaks the signature), or inside a packer's section. Keeping those bytes is usually the
+    right call -- removing them would corrupt the file -- but the caller has to be told, or a
+    `bla_stripped` verdict with nothing listed as remaining reads as "this file is clean now".
+
+    Until 2026-12-22 nothing said so, and 31 corpus samples carried 74 to 444 islands each in
+    silence. This finds them wherever they sit, which is why it scans rather than walks sections.
+    """
+    starts = set()
+    for _stride, parts in ISLAND_SIGS:
+        head = parts[0][1]
+        i = b.find(head)
+        while i >= 0:
+            starts.add(i)
+            i = b.find(head, i + 1)
+    out, end = [], -1
+    for i in sorted(starts):
+        if i < end:                      # inside a run already counted, not a run of its own
+            continue
+        n, stride = island_run(b[i:])
+        if n:
+            out.append((i, n))
+            end = i + n * stride
+    return out
 
 
 def bla_content(b):

@@ -2,6 +2,7 @@
 import unittest
 
 from dechaff import analyse
+from dechaff.bla import decoy_islands_left
 
 from . import _build as B
 
@@ -288,3 +289,33 @@ class TrailerEnd32(unittest.TestCase):
         from dechaff.bla import TRAILER, trailer_end
         b = b"x" * 64 + TRAILER + zlib.compress(b'{"format":1,"packages":[]}' + b" " * 200) + b"more trailer bytes"
         self.assertIsNone(trailer_end(b, 64))
+
+
+class LeftoverDecoyCode(unittest.TestCase):
+    """Decoy code we cannot remove must still be reported. See bla.decoy_islands_left."""
+
+    def test_decoy_code_in_a_midfile_enclave_is_reported_even_though_it_cannot_be_removed(self):
+        _orig, bad = B.pe_with_midfile_enclave()
+        rep, clean, _removed = analyse(bad, "x.exe", neutralise=True)
+        kinds = [x["kind"] for x in rep["bla_content_remaining"]]
+        self.assertIn("bla_decoy_code_kept", kinds,
+                      "a .enclave that is not last is never truncated away, so its decoy code stays "
+                      "in the file -- reporting it is the only thing standing between the caller and "
+                      "a bla_stripped verdict on a file that still carries BLA's code")
+        entry = [x for x in rep["bla_content_remaining"] if x["kind"] == "bla_decoy_code_kept"][0]
+        self.assertEqual(entry["count"], 4)
+        self.assertTrue(rep["verdict"].endswith("+suspicious"), rep["verdict"])
+        self.assertEqual(len(decoy_islands_left(clean)), 1)
+
+    def test_a_kept_trailing_enclave_is_not_reported_twice(self):
+        _orig, bad = B.pe_with_enclave_sections(n=1, trailing_benign=True)
+        rep, _clean, _removed = analyse(bad, "x.exe", neutralise=True)
+        kinds = [x["kind"] for x in rep["bla_content_remaining"]]
+        self.assertIn("pe_enclave_section_kept", kinds)
+        self.assertNotIn("bla_decoy_code_kept", kinds,
+                         "the same leftover section must not be listed under two kinds")
+
+    def test_a_file_with_no_decoy_code_gets_no_leftover_finding(self):
+        rep, _clean, _removed = analyse(B.pe(), "x.exe", neutralise=True)
+        self.assertEqual([x for x in rep["bla_content_remaining"] if x["kind"] == "bla_decoy_code_kept"], [],
+                         "the island signature must not fire on ordinary code")

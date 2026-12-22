@@ -401,3 +401,13 @@ def macho_signed_after_bla():
     struct.pack_into("<I", b, 32 + 72 + 8, sig)
     b[sig:sig + 4] = b"\xfa\xde\x0c\xc0"
     return bytes(b), t, sig
+
+
+def pe_with_midfile_enclave():
+    """A BLA .enclave that is NOT last: the real shape seen 2026-12-22 on hardened commercial
+    binaries, whose section table ends .reloc .enclave .enclave .edata .idata .themida. Removal is a
+    truncation, so these cannot go -- but their decoy code is still in the file and must be said."""
+    orig = pe_sections([])
+    extras = [(b".enclave", 0x40000060, enclave_payload()),
+              (b".idata", 0xC0000040, b"\x22" * 0x200)]
+    return orig, pe_sections(extras)
