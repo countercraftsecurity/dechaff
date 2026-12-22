@@ -22,6 +22,17 @@ Thanks for helping. A few rules keep this repository safe to clone and easy to r
 python3 -m unittest discover -s tests -t .
 ```
 
+## Testing source-mode changes
+
+Source-aware blanking and the dead-code pass key off the **filename**: a buffer passed with no name, or with a name
+that is not JavaScript-like, skips both paths entirely. A test that calls `analyse(data)` without a name therefore
+proves nothing about them, and will pass whatever you break.
+
+So anything touching `source.py` or `deadcode.py` needs fixtures named `*.js`, `*.mjs`, `*.cjs`, `*.ts` or `*.json`,
+and should cover the refusal paths as well as the success ones — a guard the prover cannot disprove, and a named
+source file that will not lex, must both leave the file byte-identical. Assert the length is unchanged too: blanking
+is same-length by design, so that offsets stay valid.
+
 ## Pull requests
 Open an issue first for anything larger than a fix. One topic per pull request. A maintainer reviews every change
 before it is merged.
